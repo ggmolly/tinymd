@@ -1,4 +1,6 @@
-// usage: headless <rom> [frames] [out.ppm] [jp|us|eu]
+// usage: headless <rom> [frames] [out.ppm] [jp|us|eu] [every] [start]
+// start holds the start button for 5 frames from that frame
+// with every, also writes <out>.<frame>.ppm each every frames
 // runs a rom without a window, prints a frame hash and the test rom result table if present
 const std = @import("std");
 const core = @import("md");
@@ -13,10 +15,14 @@ pub fn main(init: std.process.Init) !void {
 
     const md = try init.gpa.create(core.Md);
     md.init(rom, region);
+    const every = if (args.len > 5) try std.fmt.parseInt(u32, args[5], 10) else 0;
+    const start = if (args.len > 6) try std.fmt.parseInt(u32, args[6], 10) else 0;
     var samples: usize = 0;
-    for (0..frames) |_| {
+    for (1..frames + 1) |f| {
+        md.pads[0].start = start != 0 and f >= start and f < start + 5;
         md.runFrame();
         samples += md.audio().len;
+        if (every != 0 and f % every == 0) try dump(init, md, try std.fmt.allocPrint(init.arena.allocator(), "{s}.{d}.ppm", .{ args[3], f }));
     }
 
     const s = md.screen(true);
@@ -24,16 +30,20 @@ pub fn main(init: std.process.Init) !void {
     for (0..s.height) |y| hash.update(std.mem.sliceAsBytes(s.pixels[y * s.stride ..][0..s.width]));
     std.debug.print("frames {d}  {d}x{d}  hash {x:0>16}  audio {d} samples\n", .{ frames, s.width, s.height, hash.final(), samples });
 
-    if (args.len > 3) {
-        const ppm = try init.gpa.alloc(u8, s.width * s.height * 3 + 32);
-        var w: std.Io.Writer = .fixed(ppm);
-        try w.print("P6\n{d} {d}\n255\n", .{ s.width, s.height });
-        for (0..s.height) |y| for (s.pixels[y * s.stride ..][0..s.width]) |p| {
-            try w.writeAll(std.mem.asBytes(&p)[0..3]);
-        };
-        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = args[3], .data = w.buffered() });
-    }
+    if (args.len > 3) try dump(init, md, args[3]);
     report(md);
+}
+
+fn dump(init: std.process.Init, md: *core.Md, path: []const u8) !void {
+    const s = md.screen(true);
+    const ppm = try init.gpa.alloc(u8, s.width * s.height * 3 + 32);
+    defer init.gpa.free(ppm);
+    var w: std.Io.Writer = .fixed(ppm);
+    try w.print("P6\n{d} {d}\n255\n", .{ s.width, s.height });
+    for (0..s.height) |y| for (s.pixels[y * s.stride ..][0..s.width]) |p| {
+        try w.writeAll(std.mem.asBytes(&p)[0..3]);
+    };
+    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = w.buffered() });
 }
 
 // test rom protocol: 'TMDT' at $ff0000, u16 count, u16 failures, then 16 byte entries

@@ -2,9 +2,9 @@
     .name = .tinymd,
     .version = "0.0.1",
     .dependencies = .{
-        .sdl3_mingw = .{
-            .url = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-devel-3.4.22-mingw.tar.gz",
-            .hash = "N-V-__8AAFB_LQEUkNyiNHyXNgJPTB9hVJsn2Xn67P4KTGeu",
+        .sdl = .{
+            .url = "git+https://github.com/castholm/SDL?ref=v0.6.2+3.4.22#90c9a9dcfa4fb086d5d0f671dfc71d9bf2650352",
+            .hash = "sdl-0.6.2+3.4.22-SDL--knSqQHM1d7ZCdXNMmiDwu60a6WPrVQsdOg7CStx",
             .lazy = true,
         },
     },

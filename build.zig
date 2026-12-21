@@ -7,24 +7,45 @@ pub fn build(b: *std.Build) void {
     // desktop player
     const sdl_h = b.addWriteFiles().add("sdl.h", "#include <SDL3/SDL.h>\n");
     const sdl = b.addTranslateC(.{ .root_source_file = sdl_h, .target = target, .optimize = optimize });
-    const exe = b.addExecutable(.{ .name = "tinymd", .root_module = b.createModule(.{
-        .root_source_file = b.path("src/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "md", .module = core(b, target, optimize) },
-            .{ .name = "sdl", .module = sdl.createModule() },
-        },
-    }) });
-    if (target.result.os.tag == .windows) {
-        // official SDL3 mingw devel release: headers, import lib and the dll shipped next to the exe
-        const dep = b.lazyDependency("sdl3_mingw", .{}) orelse return;
-        const dir = if (target.result.cpu.arch == .x86) "i686-w64-mingw32" else "x86_64-w64-mingw32";
-        sdl.addIncludePath(dep.path(b.fmt("{s}/include", .{dir})));
-        exe.root_module.addObjectFile(dep.path(b.fmt("{s}/lib/libSDL3.dll.a", .{dir})));
-        exe.subsystem = .windows;
-        b.getInstallStep().dependOn(&b.addInstallBinFile(dep.path(b.fmt("{s}/bin/SDL3.dll", .{dir})), "SDL3.dll").step);
+    const exe = b.addExecutable(.{
+        .name = "tinymd",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            // zig code never runs on sdl threads; drop the tls/locking and unwind info (windows seh needs it)
+            .single_threaded = true,
+            .strip = if (optimize == .small) true else null,
+            .unwind_tables = if (optimize == .small and target.result.os.tag != .windows) .none else null,
+            .imports = &.{
+                .{ .name = "md", .module = core(b, target, optimize) },
+                .{ .name = "sdl", .module = sdl.createModule() },
+            },
+        }),
+    });
+    if (target.result.os.tag == .windows or target.result.os.tag == .macos) {
+        // static sdl built from source: one self-contained exe, only the subsystems we use
+        // cross-compiling to macos needs apple's sdk: -Dmacos_sdk=/path/to/MacOSX.sdk
+        const sdk: ?std.Build.LazyPath = if (b.option([]const u8, "macos_sdk", "macOS SDK path, needed to cross-compile to macOS")) |p| .{ .cwd_relative = p } else null;
+        const dep = b.lazyDependency("sdl", .{
+            .target = target,
+            .optimize = optimize,
+            .strip = true,
+            .lto = @as(?std.zig.LtoMode, if (target.result.os.tag == .windows) .full else null), // lto needs lld, so not on macos
+            .build_config_h_overrides = sdl_trim,
+            .system_include_path = if (sdk) |s| s.path(b, "usr/include") else null,
+            .system_framework_path = if (sdk) |s| s.path(b, "System/Library/Frameworks") else null,
+            .library_path = if (sdk) |s| s.path(b, "usr/lib") else null,
+        }) orelse return;
+        const lib = dep.artifact("SDL3");
+        sdl.addIncludePath(lib.getEmittedIncludeTree());
+        exe.root_module.linkLibrary(lib);
+        if (sdk) |s| {
+            exe.root_module.addSystemFrameworkPath(s.path(b, "System/Library/Frameworks"));
+            exe.root_module.addLibraryPath(s.path(b, "usr/lib"));
+        }
+        if (target.result.os.tag == .windows) exe.subsystem = .windows;
     } else {
         sdl.linkSystemLibrary("SDL3", .{});
         exe.root_module.linkSystemLibrary("SDL3", .{});
@@ -92,6 +113,17 @@ pub fn build(b: *std.Build) void {
     const rom = fix.addOutputFileArg("tinymd-test.bin");
     b.step("rom", "Build the accuracy test rom into zig-out/tinymd-test.bin").dependOn(&b.addInstallFile(rom, "tinymd-test.bin").step);
 }
+
+// sdl parts tinymd never touches: d3d11/metal + software renderers stay, gl/vulkan/gpu stacks go
+const sdl_trim: []const []const u8 = &.{
+    "-DSDL_CAMERA_DISABLED=1",   "-DSDL_HAPTIC_DISABLED=1",   "-DSDL_POWER_DISABLED=1",     "-DSDL_DIALOG_DISABLED=1",
+    "-DSDL_GPU_DISABLED=1",      "-USDL_VIDEO_RENDER_GPU",    "-USDL_VIDEO_RENDER_D3D",     "-USDL_VIDEO_RENDER_D3D12",
+    "-USDL_VIDEO_RENDER_VULKAN", "-USDL_VIDEO_RENDER_OGL",    "-USDL_VIDEO_RENDER_OGL_ES2", "-USDL_VIDEO_VULKAN",
+    "-USDL_VIDEO_OPENGL",        "-USDL_VIDEO_OPENGL_ES2",    "-USDL_VIDEO_OPENGL_WGL",     "-USDL_VIDEO_OPENGL_CGL",
+    "-USDL_VIDEO_OPENGL_EGL",    "-USDL_GPU_D3D12",           "-USDL_GPU_VULKAN",           "-USDL_GPU_METAL",
+    "-USDL_AUDIO_DRIVER_DISK",   "-USDL_AUDIO_DRIVER_DSOUND", "-USDL_VIDEO_DRIVER_DUMMY",   "-USDL_VIDEO_DRIVER_OFFSCREEN",
+    "-USDL_JOYSTICK_VIRTUAL",
+};
 
 fn core(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) *std.Build.Module {
     return b.createModule(.{ .root_source_file = b.path("src/md.zig"), .target = target, .optimize = optimize });

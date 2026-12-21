@@ -30,8 +30,22 @@ var cfg: Settings = .{};
 
 const Item = enum { resume_game, save_state, load_state, reset, region, controller, borders, scaling, fullscreen, volume, quit };
 
-pub fn main(init: std.process.Init) !void {
-    const args = try init.minimal.args.toSlice(init.arena.allocator());
+// minimal init, no stack tracing and sdl logging keep std's io runtime and dwarf parser out of the binary
+pub const std_options: std.Options = .{ .allow_stack_tracing = false, .enable_segfault_handler = false, .signal_stack_size = null, .logFn = log };
+pub const panic = std.debug.FullPanic(struct {
+    fn call(msg: []const u8, _: ?usize) noreturn {
+        c.SDL_Log("panic: %.*s", @as(c_int, @intCast(msg.len)), msg.ptr);
+        std.process.abort();
+    }
+}.call);
+
+fn log(comptime _: std.log.Level, comptime _: @EnumLiteral(), comptime fmt: []const u8, args: anytype) void {
+    var buf: [256]u8 = undefined;
+    c.SDL_Log("%s", (printZ(&buf, fmt, args) catch return).ptr);
+}
+
+pub fn main(init: std.process.Init.Minimal) !void {
+    const args = try init.args.toSlice(std.heap.c_allocator);
     if (!c.SDL_Init(c.SDL_INIT_VIDEO | c.SDL_INIT_AUDIO | c.SDL_INIT_GAMEPAD)) return error.Sdl;
     defer c.SDL_Quit();
 
@@ -179,7 +193,7 @@ fn saveSettings() void {
         const v = @field(cfg, f);
         w.print("{s} {d}\n", .{ f, switch (@FieldType(Settings, f)) {
             bool => @intFromBool(v),
-            core.Region => @intFromEnum(v),
+            core.Region => @backingInt(v),
             else => v,
         } }) catch unreachable;
     }
@@ -292,7 +306,7 @@ fn toggleFullscreen() void {
 
 fn move(d: i8) void {
     const n: i8 = @typeInfo(Item).@"enum".field_names.len;
-    menu = @enumFromInt(@mod(@as(i8, @intFromEnum(menu.?)) + d, n));
+    menu = @fromBackingInt(@intCast(@mod(@as(i8, @backingInt(menu.?)) + d, n)));
 }
 
 // d is -1/+1 for left/right, 0 for confirm
@@ -308,7 +322,7 @@ fn act(d: i8) void {
             menu = null;
         },
         .region => {
-            cfg.region = @enumFromInt(@as(u2, @intFromEnum(cfg.region)) +% @as(u2, if (d < 0) 3 else 1));
+            cfg.region = @fromBackingInt(@intCast(@as(u2, @backingInt(cfg.region)) +% @as(u2, if (d < 0) 3 else 1)));
             if (rom != null) {
                 flushSram();
                 start();
@@ -346,7 +360,7 @@ fn label(buf: []u8, item: Item) [:0]const u8 {
             .fullscreen => "Fullscreen",
             else => "Volume",
         }, switch (i) {
-            .region => ([_][]const u8{ "Auto", "Japan", "USA", "Europe" })[@intFromEnum(cfg.region)],
+            .region => ([_][]const u8{ "Auto", "Japan", "USA", "Europe" })[@backingInt(cfg.region)],
             .controller => if (cfg.six) "6-button" else "3-button",
             .borders => on_off[@intFromBool(cfg.borders)],
             .scaling => if (cfg.fit) "Fit 4:3" else "Integer",
@@ -396,7 +410,7 @@ fn draw() void {
         const y0 = @round((ch - n * 12) / 2);
         var buf: [32]u8 = undefined;
         for (0..n) |i| {
-            const item: Item = @enumFromInt(i);
+            const item: Item = @fromBackingInt(@intCast(i));
             const v: u8 = if (item == sel) 255 else 140;
             _ = c.SDL_SetRenderDrawColor(ren, v, v, v, 255);
             _ = c.SDL_RenderDebugText(ren, @round((cw - 22 * 8) / 2), y0 + @as(f32, @floatFromInt(i * 12)), label(&buf, item));

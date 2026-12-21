@@ -383,8 +383,8 @@ pub const Vdp = struct {
         if (v.out_on and p < @as(u32, if (v.h40()) 347 else 283)) v.fb[v.out + p] = v.colors[i];
     }
 
-    fn vramByte(v: *Vdp, a: u16, b: u8) void {
-        v.vram[a] = b;
+    fn vramByte(v: *Vdp, a: u17, b: u8) void {
+        v.vram[@as(u16, @truncate(a))] = b;
         const off = a -% v.satBase();
         if (a & 4 == 0 and off < 640) v.sat[(off & 3) | (off >> 1 & 0x1fc)] = b;
     }
@@ -438,8 +438,7 @@ pub const Vdp = struct {
                     const m = (a & 0x3fc) | (a >> 1 & 0xfc01) | @as(u16, @truncate(e.address >> 9 & 2));
                     v.vram[m ^ 1] = @truncate(e.value);
                 } else {
-                    const a: u16 = @truncate(e.address ^ 1);
-                    v.vramByte(a, @truncate(if (e.partial) e.value >> 8 else e.value));
+                    v.vramByte(e.address ^ 1, @truncate(if (e.partial) e.value >> 8 else e.value));
                     if (!e.partial) {
                         e.address ^= 1;
                         e.partial = true;
@@ -461,7 +460,7 @@ pub const Vdp = struct {
             if (v.fifo_n == 0 and v.cd & 0x20 != 0 and mode == 0x80) v.dma = true;
         } else if (v.dma and mode == 0xc0) {
             if (v.fetched) {
-                v.vramByte(@truncate(v.address ^ 1), @truncate(v.prefetch));
+                v.vramByte(v.address ^ 1, @truncate(v.prefetch));
                 v.advanceDma();
                 v.fetched = false;
             } else {
@@ -540,7 +539,7 @@ pub const Vdp = struct {
             v.pending = true;
             return;
         }
-        v.address_hi = @as(u17, value & 3) << 14;
+        v.address_hi = @as(u17, value & 7) << 14;
         v.address = (v.address & 0x3fff) | v.address_hi;
         // the dma enable bit gates writes to cd5
         const keep: u6 = if (v.regs[1] & 0x10 != 0) 3 else 0x23;
