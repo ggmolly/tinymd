@@ -362,7 +362,7 @@ wlines:
 	.include "cart.s"
 	.even
 
-| results screen: one line per test, right/down and left/up flip pages, start or a runs the tests again
+| results screen: one line per test, right/down and left/up flip pages, start runs the tests again
 results:
 	bsr vdpreset
 	SETV VRAMW, 0
@@ -391,9 +391,8 @@ page:	bsr draw
 2:	cmpi.b #0xE0,(a4)
 	beq.s 2b
 	bsr joy
-	move.b d0,d1
-	andi.b #0xC0,d1			| start or a
-	beq.s 3f
+	tst.b d0
+	bpl.s 3f			| start
 	jmp start
 3:	move.b d0,d1
 	andi.b #0x0A,d1			| right or down
