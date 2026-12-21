@@ -39,6 +39,8 @@ pub fn build(b: *std.Build) void {
             .library_path = if (sdk) |s| s.path(b, "usr/lib") else null,
         }) orelse return;
         const lib = dep.artifact("SDL3");
+        for (sdl_macros) |m| lib.root_module.addCMacro(m, "1");
+        exe.discard_local_symbols = optimize == .small;
         sdl.addIncludePath(lib.getEmittedIncludeTree());
         exe.root_module.linkLibrary(lib);
         if (sdk) |s| {
@@ -134,6 +136,10 @@ const sdl_trim: []const []const u8 = &.{
     "-USDL_AUDIO_DRIVER_DISK",   "-USDL_AUDIO_DRIVER_DSOUND", "-USDL_VIDEO_DRIVER_DUMMY",   "-USDL_VIDEO_DRIVER_OFFSCREEN",
     "-USDL_JOYSTICK_VIRTUAL",
 };
+
+// __RESHARPER__ is sdl's only outside switch for its dynamic api, whose table keeps every sdl function linked
+// lean drops yuv, rle and palette blits; the rest keeps the software renderer and its fast blits
+const sdl_macros: []const []const u8 = &.{ "__RESHARPER__", "SDL_LEAN_AND_MEAN", "SDL_VIDEO_RENDER_SW", "SDL_HAVE_BLIT_A", "SDL_HAVE_BLIT_N", "SDL_HAVE_BLIT_AUTO" };
 
 fn core(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) *std.Build.Module {
     return b.createModule(.{ .root_source_file = b.path("src/md.zig"), .target = target, .optimize = optimize });
