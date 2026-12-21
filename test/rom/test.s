@@ -156,23 +156,7 @@ start:
 	dbf d0,2b
 	btst #6,0xA10001
 	sne PALF
-	lea vdpinit(pc),a0
-	moveq #(vdpinit_end-vdpinit)/2-1,d0
-3:	move.w (a0)+,(a6)
-	dbf d0,3b
-	moveq #0,d1
-	SETV VRAMW, 0
-	move.w #0x7FFF,d0
-4:	move.w d1,(a5)
-	dbf d0,4b
-	SETV CRAMW, 0
-	moveq #63,d0
-5:	move.w d1,(a5)
-	dbf d0,5b
-	SETV VSRAMW, 0
-	moveq #39,d0
-6:	move.w d1,(a5)
-	dbf d0,6b
+	bsr vdpreset
 	move.l #0x9FBFDFFF,d0		| mute the psg
 	moveq #3,d1
 7:	rol.l #8,d0
@@ -189,6 +173,29 @@ start:
 	bsr carttests
 	move.l #0x544D4454,RES		| 'TMDT' last: the table is complete
 	bra results
+
+| all registers to vdpinit, vram/cram/vsram cleared: the results screen starts from here too,
+| since the tests leave scroll tables, vsram and registers changed
+vdpreset:
+	tst.w (a6)
+	lea vdpinit(pc),a0
+	moveq #(vdpinit_end-vdpinit)/2-1,d0
+1:	move.w (a0)+,(a6)
+	dbf d0,1b
+	moveq #0,d1
+	SETV VRAMW, 0
+	move.w #0x7FFF,d0
+2:	move.w d1,(a5)
+	dbf d0,2b
+	SETV CRAMW, 0
+	moveq #63,d0
+3:	move.w d1,(a5)
+	dbf d0,3b
+	SETV VSRAMW, 0
+	moveq #39,d0
+4:	move.w d1,(a5)
+	dbf d0,4b
+	rts
 
 vdpinit:
 	.word 0x8004, 0x8104, 0x8230, 0x832C, 0x8407, 0x8578, 0x8700, 0x8A00
@@ -356,9 +363,7 @@ wlines:
 
 | results screen: one line per test, pages flip every 3 seconds
 results:
-	bsr h40
-	move.w #0x8104,(a6)
-	move.w #0x8F02,(a6)
+	bsr vdpreset
 	SETV VRAMW, 0
 	lea font(pc),a0
 	move.w #64*8-1,d7
@@ -376,13 +381,6 @@ results:
 	moveq #31,d7
 4:	move.l (a0)+,(a5)
 	dbf d7,4b
-	SETV VRAMW, 0xF000
-	moveq #0,d0
-	move.l d0,(a5)
-	SETV VRAMW, 0xE000
-	move.w #0x7FF,d7
-5:	move.w d0,(a5)
-	dbf d7,5b
 	moveq #0,d5
 page:	bsr draw
 	move.w #0x8144,(a6)
