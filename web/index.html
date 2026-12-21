@@ -21,6 +21,7 @@
   dialog button, dialog .file { background: #222; color: #ddd; border: 1px solid #444; border-radius: 4px; padding: .35rem .7rem; text-decoration: none; font: inherit; }
   dialog button:hover, dialog .file:hover { background: #333; }
   select, input[type=range] { font: inherit; }
+  .keys { margin: 0; color: #888; font-size: .85rem; }
 </style>
 </head>
 <body>
@@ -34,6 +35,7 @@
       <button type="button" id="save">Save state</button>
       <button type="button" id="load">Load state</button>
       <button type="button" id="reset">Reset</button>
+      <button type="button" id="full">Fullscreen</button>
     </div>
     <label for="region">Region</label>
     <select id="region"><option value="0">Auto</option><option value="1">Japan</option><option value="2">USA</option><option value="3">Europe</option></select>
@@ -45,6 +47,7 @@
     <select id="fit"><option value="0">Integer</option><option value="1">Fit 4:3</option></select>
     <label for="volume">Volume</label>
     <input id="volume" type="range" min="0" max="10">
+    <p class="row keys">Arrows move, Z X C are A B C, A S D are X Y Z, Enter is Start, right Shift is Mode. F5 saves, F8 loads, Esc or Back+Start opens this menu.</p>
     <div class="row"><button>Close</button></div>
   </form>
 </dialog>
@@ -146,7 +149,10 @@ let held = 0, escOpens = false;
 addEventListener('keydown', (e) => {
   audio?.ctx.resume();
   if (e.code === 'Escape') escOpens = !menu.open;
-  if (e.code in keys && !menu.open) { held |= 1 << keys[e.code]; e.preventDefault(); }
+  if (menu.open || e.repeat) return;
+  if (e.code in keys) { held |= 1 << keys[e.code]; e.preventDefault(); }
+  if (e.code === 'F5') { e.preventDefault(); saveState(); }
+  if (e.code === 'F8') { e.preventDefault(); loadState(); }
 });
 // open on keyup: some browsers treat the opening escape keydown as a close request too
 addEventListener('keyup', (e) => {
@@ -158,6 +164,8 @@ function padBits(p) {
   if (!p) return 0;
   let b = 0;
   for (const [i, bit] of padMap) if (p.buttons[i]?.pressed) b |= 1 << bit;
+  // back+start opens the menu, so neither reaches the game while both are held
+  if ((b & 0x880) === 0x880) b &= ~0x880;
   const [x, y] = p.axes;
   return b | (y < -.5) | (y > .5) << 1 | (x < -.5) << 2 | (x > .5) << 3;
 }
@@ -167,14 +175,18 @@ for (const input of document.querySelectorAll('.rom')) input.onchange = () => op
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('drop', (e) => { e.preventDefault(); open(e.dataTransfer.files[0]); });
 $('reset').onclick = () => { if (rom) { md.reset(); menu.close(); } };
-$('save').onclick = () => { if (rom) { md.saveState(); put('state', new Uint8Array(mem.buffer, md.statePtr(), md.stateLen()).slice()); menu.close(); } };
-$('load').onclick = async () => {
+$('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+function saveState() {
+  if (rom) { md.saveState(); put('state', new Uint8Array(mem.buffer, md.statePtr(), md.stateLen()).slice()); }
+}
+async function loadState() {
   const s = rom && await get('state');
   if (!s) return;
   new Uint8Array(mem.buffer, md.statePtr(), md.stateLen()).set(s.subarray(0, md.stateLen()));
   md.loadState();
-  menu.close();
-};
+}
+$('save').onclick = () => { saveState(); menu.close(); };
+$('load').onclick = async () => { await loadState(); menu.close(); };
 // fallback light dismiss for browsers without closedby
 if (!('closedBy' in HTMLDialogElement.prototype)) menu.onclick = (e) => {
   const r = menu.getBoundingClientRect();
@@ -197,16 +209,18 @@ function draw() {
   ctx.putImageData(new ImageData(new Uint8ClampedArray(mem.buffer, ptr, stride * h * 4), stride, h), 0, 0, 0, 0, w, h);
 }
 
-let last = 0, acc = 0;
+let last = 0, acc = 0, comboHeld = false;
 function loop(t) {
   requestAnimationFrame(loop);
   const dt = Math.min(t - last, 100) / 1000;
   last = t;
+  const pads = navigator.getGamepads(), p = pads[0], combo = p?.buttons[8]?.pressed && p.buttons[9]?.pressed;
+  if (combo && !comboHeld) menu.open ? menu.close() : menu.showModal();
+  comboHeld = combo;
   if (!rom || menu.open) return;
   // run on wall time, nudged by up to 0.5% to keep ~50 ms of audio queued
   const target = audio.rate * .05;
   acc += dt * md.frameRate() * (1 + .005 * Math.max(-1, Math.min(1, (target - audio.queued) / target)));
-  const pads = navigator.getGamepads();
   for (let n = 0; acc >= 1 && n < 4; n++, acc--) {
     md.frame(held | padBits(pads[0]), padBits(pads[1]));
     const s = new Int16Array(mem.buffer, md.audioPtr(), md.audioLen() * 2), f = new Float32Array(s.length);

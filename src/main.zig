@@ -348,8 +348,8 @@ fn label(buf: []u8, item: Item) [:0]const u8 {
     const on_off = [2][]const u8{ "Off", "On" };
     return switch (item) {
         .resume_game => "Resume",
-        .save_state => "Save state",
-        .load_state => "Load state",
+        .save_state => "Save state  F5",
+        .load_state => "Load state  F8",
         .reset => "Reset",
         .quit => "Quit",
         inline else => |i| printZ(buf, "{s:<12}{s}", .{ switch (i) {
@@ -369,6 +369,8 @@ fn label(buf: []u8, item: Item) [:0]const u8 {
         } }) catch unreachable,
     };
 }
+
+const keys = [_][*:0]const u8{ "Move    arrows   Start  Enter", "A B C   Z X C    X Y Z  A S D", "Mode    RShift   Menu   Esc" };
 
 fn draw() void {
     _ = c.SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
@@ -407,7 +409,7 @@ fn draw() void {
         _ = c.SDL_SetRenderDrawColor(ren, 0, 0, 0, 200);
         _ = c.SDL_RenderFillRect(ren, null);
         const n = @typeInfo(Item).@"enum".field_names.len;
-        const y0 = @round((ch - n * 12) / 2);
+        const y0 = @round((ch - (n + 1 + keys.len) * 12) / 2);
         var buf: [32]u8 = undefined;
         for (0..n) |i| {
             const item: Item = @fromBackingInt(@intCast(i));
@@ -415,6 +417,8 @@ fn draw() void {
             _ = c.SDL_SetRenderDrawColor(ren, v, v, v, 255);
             _ = c.SDL_RenderDebugText(ren, @round((cw - 22 * 8) / 2), y0 + @as(f32, @floatFromInt(i * 12)), label(&buf, item));
         }
+        _ = c.SDL_SetRenderDrawColor(ren, 140, 140, 140, 255);
+        for (keys, 0..) |line, i| _ = c.SDL_RenderDebugText(ren, @round((cw - 30 * 8) / 2), y0 + @as(f32, @floatFromInt((n + 1 + i) * 12)), line);
     } else if (rom == null or paused) {
         const text = if (rom == null) "Drop a ROM here" else "Paused";
         _ = c.SDL_SetRenderDrawColor(ren, 200, 200, 200, 255);

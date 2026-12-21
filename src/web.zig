@@ -11,7 +11,7 @@ export fn romPtr() [*]u8 {
 }
 
 export fn start(len: u32, region: u32, six: bool) void {
-    md.init(rom[0..len], @enumFromInt(region));
+    md.init(rom[0..len], @fromBackingInt(@intCast(region)));
     md.six_button = six;
 }
 

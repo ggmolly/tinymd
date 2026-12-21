@@ -34,7 +34,7 @@ const psg_cycle = 240;
 const max_samples = 1200;
 
 const Pad = struct {
-    th: u8 = 0x40,
+    th: u8 = 0,
     count: u8 = 0,
     th_time: u64 = 0,
     th_ready: u64 = 0,
@@ -79,7 +79,7 @@ const Sub = struct {
     bank: u32 = 0,
     clock: u64 = 0,
     busreq: bool = false,
-    reset: bool = true,
+    reset: bool = false,
 
     fn console(s: *Sub) *Md {
         return @alignCast(@fieldParentPtr("sub", s));
@@ -154,14 +154,14 @@ pub const Md = struct {
     open_bus: u16 = 0,
     bank_waits: u8 = 0,
     pal: bool = false,
-    version: u8 = 0xa0,
+    version: u8 = 0,
 
     pads: [2]Buttons = .{ .{}, .{} },
-    six_button: bool = true,
+    six_button: bool = false,
     pad: [2]Pad = .{ .{}, .{} },
-    io: [16]u8 = .{ 0, 0, 0, 0, 0, 0, 0, 0xff, 0, 0, 0xff, 0, 0, 0xff, 0, 0 },
+    io: [16]u8 = @splat(0),
 
-    banks: [8]u8 = .{ 0, 1, 2, 3, 4, 5, 6, 7 },
+    banks: [8]u8 = @splat(0),
     ssf2: bool = false,
     sram: [0x10000]u8 = @splat(0),
     sram_start: u32 = 0,
@@ -180,7 +180,11 @@ pub const Md = struct {
     nsamples: usize = 0,
 
     pub fn init(md: *Md, rom: []const u8, region: Region) void {
+        // defaults stay zero so this compiles to a memset, the rest of power-on state is set here
         md.* = .{ .rom = rom };
+        for (&md.pad) |*p| p.th = 0x40;
+        for (&md.banks, 0..) |*b, i| b.* = @intCast(i);
+        for ([_]u4{ 7, 0xa, 0xd }) |r| md.io[r] = 0xff;
         const r = if (region == .auto) detectRegion(rom) else region;
         md.pal = r == .eu;
         md.version = @as(u8, if (r == .jp) 0x20 else 0xa0) | @as(u8, if (md.pal) 0x40 else 0);
@@ -194,7 +198,7 @@ pub const Md = struct {
             md.sram_end = 0x20ffff;
         }
         md.sram_on = rom.len <= md.sram_start;
-        md.cpu.reset(md);
+        md.reset();
     }
 
     pub fn reset(md: *Md) void {

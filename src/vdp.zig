@@ -93,7 +93,7 @@ fn blankRefresh(h40: bool, h: u8) bool {
 }
 
 const Fifo = struct { cycle: u64 = 0, address: u17 = 0, value: u16 = 0, cd: u6 = 0, partial: bool = false };
-const State = enum(u2) { inactive, preparing, active };
+const State = enum(u2) { active, inactive, preparing };
 
 pub const Vdp = struct {
     fb: [max_w * max_h]u32 = @splat(0),
@@ -104,7 +104,7 @@ pub const Vdp = struct {
     cycles: u64 = 0, // start of the next slot to run
     hslot: u8 = 0,
     vcounter: u16 = 0,
-    state: State = .inactive,
+    state: State = .active,
     vram: [0x10000]u8 = @splat(0),
     cram: [64]u16 = @splat(0),
     vsram: [40]u16 = @splat(0),
@@ -155,7 +155,7 @@ pub const Vdp = struct {
     nspr: u8 = 0,
 
     out: u32 = 0,
-    row: u16 = 0,
+    row: ?u16 = null, // next framebuffer row, counted from the top border like the hardware
     out_on: bool = false,
     show: bool = false,
 
@@ -336,15 +336,19 @@ pub const Vdp = struct {
             v.hint = true;
             v.hint_counter = v.regs[10];
         }
-        v.state = if (v.vcounter < v.activeLines()) .active else if (v.vcounter == 0x1ff) .preparing else .inactive;
+        // vblank starts only when the counter hits the current mode's end line, so a v30 switch skips it
+        v.state = switch (v.state) {
+            .active => if (v.vcounter == v.activeLines()) .inactive else .active,
+            .inactive => if (v.vcounter == 0x1ff) .preparing else .inactive,
+            .preparing => .active,
+        };
     }
 
+    // mid-frame v28/v30 switches must not move rows, so the top border line starts a new count
     fn startRow(v: *Vdp) void {
-        const b = v.border();
-        const r = (v.vcounter + b[0]) & 0x1ff;
-        v.out_on = r < b[0] + v.activeLines() + b[1];
-        if (!v.out_on) return;
-        v.row = r;
+        if (v.row == null and v.vcounter >= 0x200 - v.border()[0]) v.row = 0;
+        const r = v.row orelse return;
+        v.out_on = true;
         v.out = @as(u32, if (v.interlace()) r * 2 + @intFromBool(v.field) else r) * max_w;
         v.show = v.state != .inactive;
     }
@@ -362,7 +366,9 @@ pub const Vdp = struct {
         if (p + 2 >= w) {
             v.out_on = false;
             const b = v.border();
-            if (v.row == b[0] + v.activeLines() + b[1] - 1) v.frame += 1;
+            const r = v.row.? + 1;
+            v.row = if (r < b[0] + v.activeLines() + b[1]) r else null;
+            if (v.row == null) v.frame += 1;
         }
     }
 
@@ -850,7 +856,7 @@ test "hv counter sequence and frame length" {
     try std.testing.expect(seen[0xb6] and !seen[0xb7] and !seen[0xe4] and seen[0xe5]);
     try std.testing.expectEqual(3420, v.cycles);
     const f = v.frame;
-    v.run(&bus, 262 * 3420 * 2);
+    v.run(&bus, 262 * 3420 * 3); // the first partial picture is not counted
     try std.testing.expectEqual(f + 2, v.frame);
 }
 

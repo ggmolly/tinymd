@@ -30,10 +30,10 @@ pub fn Z80(comptime Bus: type) type {
         const Cpu = @This();
         bus: *Bus = undefined,
         // b c d e h l f a, then ixh ixl iyh iyl
-        r: [12]u8 = @splat(0xff),
-        alt: [8]u8 = @splat(0xff),
+        r: [12]u8 = @splat(0),
+        alt: [8]u8 = @splat(0),
         pc: u16 = 0,
-        sp: u16 = 0xffff,
+        sp: u16 = 0,
         wz: u16 = 0,
         i: u8 = 0,
         rfsh: u8 = 0,
@@ -47,7 +47,7 @@ pub fn Z80(comptime Bus: type) type {
         xy: u8 = 0, // offset of the hl replacement in r: 0 hl, 4 ix, 6 iy
 
         pub fn reset(c: *Cpu) void {
-            c.* = .{};
+            c.* = .{ .r = @splat(0xff), .alt = @splat(0xff), .sp = 0xffff };
         }
 
         pub fn step(c: *Cpu, bus: *Bus) void {
@@ -141,12 +141,15 @@ pub fn Z80(comptime Bus: type) type {
             return c.w(4 + c.xy);
         }
         // bc de hl sp, or bc de hl af when af is set
+        fn rpi(c: *Cpu, p: u2) usize {
+            return @as(usize, p) * 2 + if (p == 2) c.xy else 0;
+        }
         fn rp(c: *Cpu, p: u2, af: bool) u16 {
-            if (p < 3) return c.w(@as(usize, p) * 2 + if (p == 2) c.xy else 0);
+            if (p < 3) return c.w(c.rpi(p));
             return if (af) @as(u16, c.r[A]) << 8 | c.r[F] else c.sp;
         }
         fn setRp(c: *Cpu, p: u2, af: bool, v: u16) void {
-            if (p < 3) return c.setW(@as(usize, p) * 2 + if (p == 2) c.xy else 0, v);
+            if (p < 3) return c.setW(c.rpi(p), v);
             if (af) {
                 c.r[A] = @truncate(v >> 8);
                 c.r[F] = @truncate(v);
@@ -524,6 +527,7 @@ pub fn Z80(comptime Bus: type) type {
         fn block(c: *Cpu, y: u3, z: u3) void {
             const d: u16 = if (y & 1 == 1) 0xffff else 1;
             const a = c.hl();
+            c.setW(4, a +% d);
             var f = c.r[F];
             var go = false;
             switch (z) {
@@ -531,7 +535,6 @@ pub fn Z80(comptime Bus: type) type {
                     const v = c.bus.read(a);
                     const bc = c.w(0) -% 1;
                     c.setW(0, bc);
-                    c.setW(4, a +% d);
                     const pv: u8 = if (bc != 0) P else 0;
                     if (z == 0) {
                         c.bus.write(c.w(2), v);
@@ -565,9 +568,8 @@ pub fn Z80(comptime Bus: type) type {
                         c.r[0] -%= 1;
                         c.bus.out(c.w(0), v);
                         c.wz = c.w(0) +% d;
+                        k = @as(u16, v) + c.r[5];
                     }
-                    c.setW(4, a +% d);
-                    if (z == 3) k = @as(u16, v) + c.r[5];
                     const b = c.r[0];
                     const pv = @as(u8, @truncate(k & 7)) ^ b;
                     const hc = k > 255;

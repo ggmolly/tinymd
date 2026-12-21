@@ -30,6 +30,15 @@ fn eaOk(mode: u3, reg: u3, mask: u12) bool {
     return mask >> i & 1 != 0;
 }
 
+fn isImm(mode: u3, reg: u3) bool {
+    return mode == 7 and reg == 4;
+}
+
+// d8(an,xn) and d8(pc,xn) take 2 more internal clocks
+fn isIndex(mode: u3, reg: u3) bool {
+    return mode == 6 or (mode == 7 and reg == 3);
+}
+
 const Alu = enum { add, sub, addx, subx, cmp, and_, or_, eor, neg, negx, not, clr, tst };
 const imm_ops = [_]Alu{ .or_, .and_, .sub, .add, .tst, .eor, .cmp }; // by opcode bits 11-9, 4 is unused
 const unary_ops = [_]Alu{ .negx, .clr, .neg, .not, .tst, .tst };
@@ -49,7 +58,7 @@ pub fn M68k(comptime Bus: type) type {
         d: [8]u32 = @splat(0),
         a: [8]u32 = @splat(0), // a[7] is the active stack pointer
         sp_alt: u32 = 0, // inactive stack pointer: usp in supervisor mode, ssp in user mode
-        sr: u16 = 0x2700,
+        sr: u16 = 0,
         pc: u32 = 0, // address of the next prefetch, opcode address + 4
         ird: u16 = 0,
         irc: u16 = 0,
@@ -265,8 +274,25 @@ pub fn M68k(comptime Bus: type) type {
             return switch (mode) {
                 0 => @truncate(cpu.d[reg]),
                 1 => @truncate(cpu.a[reg]),
-                else => if (mode == 7 and reg == 4) cpu.imm(W) else cpu.rd(W, try cpu.ea(W, mode, reg)),
+                else => if (isImm(mode, reg)) cpu.imm(W) else cpu.rd(W, try cpu.ea(W, mode, reg)),
             };
+        }
+
+        // adda/suba/cmpa source, sign extended when word sized
+        fn srcA(cpu: *Cpu, op: u16, mode: u3, reg: u3) Fault!u32 {
+            return if (op & 0x100 != 0) cpu.src(u32, mode, reg) else sext(try cpu.src(u16, mode, reg));
+        }
+
+        // read-modify-write cycle that discards the read (scc, move from sr)
+        fn store(cpu: *Cpu, comptime W: type, mode: u3, reg: u3, v: W) Fault!void {
+            const addr = try cpu.ea(W, mode, reg);
+            _ = try cpu.rd(W, addr);
+            try cpu.prefetch();
+            return cpu.wr(W, addr, v, false);
+        }
+
+        fn setZ(cpu: *Cpu, zero: bool) void {
+            cpu.sr = cpu.sr & ~@as(u16, Z) | @as(u16, @intFromBool(zero)) << 2;
         }
 
         fn setD(cpu: *Cpu, comptime W: type, reg: u3, v: W) void {
@@ -297,7 +323,7 @@ pub fn M68k(comptime Bus: type) type {
             return r;
         }
 
-        fn alu(cpu: *Cpu, comptime W: type, comptime k: Alu, d: W, s: W) W {
+        fn alu(cpu: *Cpu, comptime W: type, k: Alu, d: W, s: W) W {
             return switch (k) {
                 .add => cpu.arith(W, false, false, true, d, s),
                 .sub => cpu.arith(W, true, false, true, d, s),
@@ -316,7 +342,7 @@ pub fn M68k(comptime Bus: type) type {
         }
 
         // <ea> op= s, as read-modify-write with the exact queue/bus order
-        fn modify(cpu: *Cpu, comptime W: type, comptime k: Alu, mode: u3, reg: u3, s: W) Fault!void {
+        fn modify(cpu: *Cpu, comptime W: type, k: Alu, mode: u3, reg: u3, s: W) Fault!void {
             const writes = k != .cmp and k != .tst;
             if (mode == 0) {
                 const r = cpu.alu(W, k, @truncate(cpu.d[reg]), s);
@@ -430,16 +456,12 @@ pub fn M68k(comptime Bus: type) type {
                 } else switch (rx) {
                     4 => return cpu.bitOp(op, mode, reg, 0, true),
                     7 => return cpu.illegal(4),
-                    else => if (mode == 7 and reg == 4 and size < 2 and (rx < 2 or rx == 5)) {
+                    else => if (isImm(mode, reg) and size < 2 and (rx < 2 or rx == 5)) {
                         return cpu.immSr(rx, size);
                     } else switch (size) {
                         inline 0...2 => |s| {
                             if (!eaOk(mode, reg, ea_dalt)) return cpu.illegal(4);
-                            const i = try cpu.imm(Size(s));
-                            switch (rx) {
-                                inline 0, 1, 2, 3, 5, 6 => |o| try cpu.modify(Size(s), imm_ops[o], mode, reg, i),
-                                else => unreachable,
-                            }
+                            return cpu.modify(Size(s), imm_ops[rx], mode, reg, try cpu.imm(Size(s)));
                         },
                         else => return cpu.illegal(4),
                     },
@@ -454,16 +476,10 @@ pub fn M68k(comptime Bus: type) type {
                     if (!eaOk(mode, reg, ea_dalt)) return cpu.illegal(4);
                     const t = cpu.cond(cc);
                     const v: u8 = if (t) 0xff else 0;
-                    if (mode == 0) {
-                        try cpu.prefetch();
-                        cpu.setD(u8, reg, v);
-                        if (t) cpu.idle(2);
-                    } else {
-                        const addr = try cpu.ea(u8, mode, reg);
-                        _ = try cpu.rd(u8, addr);
-                        try cpu.prefetch();
-                        try cpu.wr(u8, addr, v, false);
-                    }
+                    if (mode != 0) return cpu.store(u8, mode, reg, v);
+                    try cpu.prefetch();
+                    cpu.setD(u8, reg, v);
+                    if (t) cpu.idle(2);
                 } else {
                     const q: u32 = if (rx == 0) 8 else rx;
                     if (mode == 1) {
@@ -514,10 +530,9 @@ pub fn M68k(comptime Bus: type) type {
                     if (op & 0x1f0 == 0x100) return cpu.abcd(!is_and, mode == 1, reg, rx);
                     if (is_and and op & 0x130 == 0x100) return cpu.exg(op, reg, rx);
                     switch (size) {
-                        inline 0...2 => |s| if (is_and)
-                            try cpu.binary(Size(s), .and_, op, mode, reg, rx)
-                        else
-                            try cpu.binary(Size(s), .or_, op, mode, reg, rx),
+                        inline 0...2 => |s| switch (is_and) {
+                            inline else => |a| try cpu.binary(Size(s), if (a) .and_ else .or_, op, mode, reg, rx),
+                        },
                         else => unreachable,
                     }
                 },
@@ -525,20 +540,17 @@ pub fn M68k(comptime Bus: type) type {
                     const add = op >> 12 == 0xd;
                     if (size == 3) {
                         if (!eaOk(mode, reg, ea_all)) return cpu.illegal(4);
-                        const s = if (op & 0x100 != 0) try cpu.src(u32, mode, reg) else sext(try cpu.src(u16, mode, reg));
+                        const s = try cpu.srcA(op, mode, reg);
                         cpu.a[rx] = if (add) cpu.a[rx] +% s else cpu.a[rx] -% s;
                         try cpu.prefetch();
-                        return cpu.idle(if (op & 0x100 == 0 or mode < 2 or (mode == 7 and reg == 4)) 4 else 2);
+                        return cpu.idle(if (op & 0x100 == 0 or mode < 2 or isImm(mode, reg)) 4 else 2);
                     }
                     switch (size) {
-                        inline 0...2 => |s| {
-                            const W = Size(s);
-                            if (op & 0x130 == 0x100) {
-                                if (add) return cpu.addx(W, .addx, mode == 1, reg, rx);
-                                return cpu.addx(W, .subx, mode == 1, reg, rx);
-                            }
-                            if (add) return cpu.binary(W, .add, op, mode, reg, rx);
-                            return cpu.binary(W, .sub, op, mode, reg, rx);
+                        inline 0...2 => |s| switch (add) {
+                            inline else => |a| {
+                                if (op & 0x130 == 0x100) return cpu.addx(Size(s), if (a) .addx else .subx, mode == 1, reg, rx);
+                                return cpu.binary(Size(s), if (a) .add else .sub, op, mode, reg, rx);
+                            },
                         },
                         else => unreachable,
                     }
@@ -546,7 +558,7 @@ pub fn M68k(comptime Bus: type) type {
                 0xb => {
                     if (size == 3) {
                         if (!eaOk(mode, reg, ea_all)) return cpu.illegal(4);
-                        const s = if (op & 0x100 != 0) try cpu.src(u32, mode, reg) else sext(try cpu.src(u16, mode, reg));
+                        const s = try cpu.srcA(op, mode, reg);
                         _ = cpu.alu(u32, .cmp, cpu.a[rx], s);
                         try cpu.prefetch();
                         return cpu.idle(2);
@@ -586,7 +598,7 @@ pub fn M68k(comptime Bus: type) type {
             const r = cpu.alu(W, k, @truncate(cpu.d[rx]), try cpu.src(W, mode, reg));
             try cpu.prefetch();
             if (k != .cmp) cpu.setD(W, rx, r);
-            if (W == u32) cpu.idle(if (k != .cmp and (mode < 2 or (mode == 7 and reg == 4))) 4 else 2);
+            if (W == u32) cpu.idle(if (k != .cmp and (mode < 2 or isImm(mode, reg))) 4 else 2);
         }
 
         fn addx(cpu: *Cpu, comptime W: type, comptime k: Alu, mem: bool, ry: u3, rx: u3) Fault!void {
@@ -760,7 +772,7 @@ pub fn M68k(comptime Bus: type) type {
                 return cpu.prefetch();
             }
             // with a memory source the second abs.l word is fetched after the write
-            const mem_src = mode >= 2 and !(mode == 7 and reg == 4);
+            const mem_src = mode >= 2 and !isImm(mode, reg);
             const late = dm == 7 and rx == 1 and mem_src;
             const ipc = cpu.pc +% @as(u32, if (dm == 7 and rx == 1 and !late) 2 else 0);
             if (dm == 4) {
@@ -810,31 +822,23 @@ pub fn M68k(comptime Bus: type) type {
             if (op & 0x1c0 == 0x1c0) { // lea
                 if (!eaOk(mode, reg, ea_ctrl)) return cpu.illegal(4);
                 cpu.a[rx] = try cpu.ea(u32, mode, reg);
-                if (mode == 6 or (mode == 7 and reg == 3)) cpu.idle(2);
+                if (isIndex(mode, reg)) cpu.idle(2);
                 return cpu.prefetch();
             }
             switch (op >> 6 & 0x3f) {
                 0x00...0x02, 0x08...0x0a, 0x10...0x12, 0x18...0x1a, 0x28...0x2a => {
                     if (!eaOk(mode, reg, ea_dalt)) return cpu.illegal(4);
                     switch (size) {
-                        inline 0...2 => |s| switch (rx) {
-                            inline 0...5 => |o| try cpu.modify(Size(s), unary_ops[o], mode, reg, 0),
-                            else => unreachable,
-                        },
+                        inline 0...2 => |s| try cpu.modify(Size(s), unary_ops[rx], mode, reg, 0),
                         else => unreachable,
                     }
                 },
                 0x03 => { // move from sr
                     if (!eaOk(mode, reg, ea_dalt)) return cpu.illegal(4);
-                    if (mode == 0) {
-                        try cpu.prefetch();
-                        cpu.setD(u16, reg, cpu.sr);
-                        return cpu.idle(2);
-                    }
-                    const addr = try cpu.ea(u16, mode, reg);
-                    _ = try cpu.rd(u16, addr);
+                    if (mode != 0) return cpu.store(u16, mode, reg, cpu.sr);
                     try cpu.prefetch();
-                    return cpu.wr(u16, addr, cpu.sr, false);
+                    cpu.setD(u16, reg, cpu.sr);
+                    return cpu.idle(2);
                 },
                 0x13, 0x1b => { // move to ccr/sr
                     if (!eaOk(mode, reg, ea_data)) return cpu.illegal(4);
@@ -863,7 +867,7 @@ pub fn M68k(comptime Bus: type) type {
                     }
                     if (!eaOk(mode, reg, ea_ctrl)) return cpu.illegal(4);
                     const addr = try cpu.ea(u32, mode, reg);
-                    if (mode == 6 or (mode == 7 and reg == 3)) cpu.idle(2);
+                    if (isIndex(mode, reg)) cpu.idle(2);
                     if (mode == 7 and reg < 2) {
                         try cpu.push(addr);
                         return cpu.prefetch();
@@ -1077,16 +1081,16 @@ pub fn M68k(comptime Bus: type) type {
             const k: u2 = @truncate(op >> 6);
             if (!eaOk(mode, reg, if (k == 0) (if (static) ea_data & ~@as(u12, 0x800) else ea_data) else ea_dalt)) return cpu.illegal(4);
             const bit = if (static) @as(u8, @truncate(try cpu.fetch())) else bit_dyn;
-            if (mode == 7 and reg == 4) { // btst dn,#imm
+            if (isImm(mode, reg)) { // btst dn,#imm
                 const v: u8 = @truncate(try cpu.fetch());
-                cpu.sr = cpu.sr & ~@as(u16, Z) | @as(u16, @intFromBool(v >> @truncate(bit) & 1 == 0)) << 2;
+                cpu.setZ(v >> @truncate(bit) & 1 == 0);
                 try cpu.prefetch();
                 return cpu.idle(2);
             }
             if (mode == 0) {
                 const m = @as(u32, 1) << @truncate(bit);
                 const v = cpu.d[reg];
-                cpu.sr = cpu.sr & ~@as(u16, Z) | @as(u16, @intFromBool(v & m == 0)) << 2;
+                cpu.setZ(v & m == 0);
                 try cpu.prefetch();
                 switch (k) {
                     0 => return cpu.idle(2),
@@ -1099,7 +1103,7 @@ pub fn M68k(comptime Bus: type) type {
             const m = @as(u8, 1) << @truncate(bit);
             const addr = try cpu.ea(u8, mode, reg);
             const v = try cpu.rd(u8, addr);
-            cpu.sr = cpu.sr & ~@as(u16, Z) | @as(u16, @intFromBool(v & m == 0)) << 2;
+            cpu.setZ(v & m == 0);
             try cpu.prefetch();
             try switch (k) {
                 0 => {},

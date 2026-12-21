@@ -46,7 +46,7 @@ fn freq(lo: u8, hi: u8) Freq {
 }
 
 const Slot = struct {
-    multi: u8 = 1,
+    multi: u8 = 0,
     dt: u8 = 0,
     tl: u8 = 0,
     ar: u8 = 0,
@@ -60,9 +60,9 @@ const Slot = struct {
     pg_inc: u32 = 0,
     pg_phase: u32 = 0,
     pg_reset: u1 = 0,
-    eg_state: State = .release,
-    eg_level: u16 = 0x3ff,
-    eg_out: u16 = 0x3ff,
+    eg_state: State = .attack,
+    eg_level: u16 = 0,
+    eg_out: u16 = 0,
     mode_kon: u1 = 0,
     eg_kon: u1 = 0,
     eg_kon_csm: u1 = 0,
@@ -82,8 +82,8 @@ const Channel = struct {
     freq3: Freq = .{},
     connect: u3 = 0,
     fb: u8 = 0,
-    pan_l: u1 = 1,
-    pan_r: u1 = 1,
+    pan_l: u1 = 0,
+    pan_r: u1 = 0,
     ams: u8 = 0,
     pms: u8 = 0,
     op1: [2]i16 = .{ 0, 0 },
@@ -188,6 +188,16 @@ pub const Ym2612 = struct {
 
     pub fn reset(y: *Ym2612) void {
         y.* = .{};
+        for (&y.s) |*s| {
+            s.multi = 1;
+            s.eg_state = .release;
+            s.eg_level = 0x3ff;
+            s.eg_out = 0x3ff;
+        }
+        for (&y.ch) |*c| {
+            c.pan_l = 1;
+            c.pan_r = 1;
+        }
     }
 
     pub fn write(y: *Ym2612, port: u2, v: u8) void {
