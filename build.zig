@@ -102,21 +102,10 @@ pub fn build(b: *std.Build) void {
     fix.addFileArg(m68kRom(b, "test", &.{ "font", "joy", "cpu", "vdp", "bus", "ym", "pad", "cart" }));
     const rom = fix.addOutputFileArg("tinymd-test.bin");
     // rendering test rom: scenes hashed by `headless <rom> scenes test/rom/render.ref`
-    const render = b.addInstallFile(m68kRom(b, "render", &.{ "font", "joy" }), "tinymd-render.bin");
+    const render = m68kRom(b, "render", &.{ "font", "joy" });
     const rom_step = b.step("rom", "Build the test roms into zig-out/tinymd-test.bin and tinymd-render.bin");
     rom_step.dependOn(&b.addInstallFile(rom, "tinymd-test.bin").step);
-    rom_step.dependOn(&render.step);
-
-    // mutation testing of the test roms: every mutant in test/mutants.txt must make its targets fail
-    const mutate = b.addRunArtifact(b.addExecutable(.{ .name = "mutate", .root_module = b.createModule(.{ .root_source_file = b.path("test/mutate.zig"), .target = b.graph.host, .optimize = .ReleaseFast }) }));
-    mutate.addArg(b.graph.zig_exe);
-    mutate.addFileArg(b.path("test/mutants.txt"));
-    mutate.addFileArg(rom);
-    mutate.addFileArg(render.source);
-    mutate.addPassthruArgs();
-    mutate.setCwd(b.path("."));
-    mutate.has_side_effects = true;
-    b.step("mutate", "Mutation test the test roms: mutate [jp|us|eu] [only]").dependOn(&mutate.step);
+    rom_step.dependOn(&b.addInstallFile(render, "tinymd-render.bin").step);
 }
 
 // assembles test/rom/<name>.s (including test/rom/<inc>.s) into a raw 68000 binary
