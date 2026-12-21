@@ -1,7 +1,7 @@
 | tinymd hardware accuracy test rom (gnu as, -m68000 --register-prefix-optional)
 | results: 'TMDT' at $ff0000 (written last), u16 count, u16 failures, then 16 byte entries
 | { u32 name ptr, u32 got, u32 expected, u8 status 1 pass 2 fail 3 skip, 3 pad }
-| timing tests assume an ntsc machine, expected values come from hardware docs (cited inline)
+| timing tests run on ntsc and pal, expected values come from hardware docs (cited inline)
 
 	.equ VDATA, 0xC00000
 	.equ VCTRL, 0xC00004
@@ -16,6 +16,8 @@
 	.equ AECONT, 0xFF0F0C
 	.equ AEF, 0xFF0F10
 	.equ FILLST, 0xFF0F20
+	.equ PALF, 0xFF0F30		| nonzero on a pal console
+	.equ HINTHV, 0xFF0F32
 	.equ BUF, 0xFF2000
 	.equ Z80RAM, 0xA00000
 	.equ BUSREQ, 0xA11100
@@ -37,6 +39,47 @@
 	.macro WAITV v
 9:	cmpi.b #\v,(a4)
 	bne.s 9b
+	.endm
+
+| a vram read of two words at \a -> d0 = first << 16 | second
+	.macro VRD2 a
+	SETV VRAMR, \a
+	move.w (a5),d0
+	swap d0
+	move.w (a5),d0
+	.endm
+
+| \fn moves \bytes from line 0 on -> checks the bytes per line
+	.macro RATE name, fn, bytes, exp, tol
+	lea \fn(pc),a0
+	move.w #\bytes,d3
+	bsr rate
+	move.l #\exp,d1
+	CHECK "\name", \tol
+	.endm
+
+| word read of \addr with a nop prefetched right behind it
+	.macro OPENBUS name, addr, exp
+	lea \addr,a0
+	bsr obus
+	move.l #\exp,d1
+	CHECK "\name", 0
+	.endm
+
+| 68k->vram dma of \words started right after line 40 begins -> lines until the 68k runs again
+	.macro DMALINES name, words, exp
+	move.w #0x8154,(a6)
+	move.l #(0x93009400+((\words&0xFF)<<16)+(\words>>8)),(a6)
+	bsr dmarom
+	WAITV 0x3F
+	WAITV 0x40
+	bsr dmav
+	moveq #0,d0
+	move.b (a4),d0
+	subi.b #0x40,d0
+	move.w #0x8104,(a6)
+	moveq #\exp,d1
+	CHECK "\name", 0
 	.endm
 
 | d0 = got, d1 = expected, passes when |got - expected| <= tol
@@ -116,6 +159,8 @@ start:
 	move.w #0xFF00/4-1,d0
 2:	clr.l (a0)+
 	dbf d0,2b
+	btst #6,0xA10001
+	sne PALF
 	lea vdpinit(pc),a0
 	moveq #(vdpinit_end-vdpinit)/2-1,d0
 3:	move.w (a0)+,(a6)
@@ -154,7 +199,8 @@ vdpinit_end:
 
 hang:	bra.s hang
 trap0:	rte
-hint:	addq.w #1,HCNT
+hint:	move.w (a4),HINTHV
+	addq.w #1,HCNT
 	rte
 vint:	move.w (a4),VINTHV
 	rte
@@ -218,10 +264,7 @@ lin:	moveq #0,d1
 | runs (a0) from the start of line 0 -> d0.l = elapsed hv counter units
 timeit:
 	move.w #0x2700,sr
-1:	cmpi.b #0xFF,(a4)
-	bne.s 1b
-2:	tst.b (a4)
-	bne.s 2b
+	bsr frame0
 	move.w (a4),d0
 	move.l d0,-(sp)
 	jsr (a0)
@@ -234,6 +277,20 @@ timeit:
 	move.l (sp)+,d1
 	sub.l d0,d1
 	move.l d1,d0
+	rts
+
+| waits for line 0; pal counts 00-ff, 00-02, ca-ff, so it first waits for the 02>ca jump
+frame0:	tst.b PALF
+	beq.s 3f
+1:	WAITV 0x02
+2:	cmpi.b #0x02,(a4)
+	beq.s 2b
+	cmpi.b #0xCA,(a4)
+	bne.s 1b
+3:	cmpi.b #0xFF,(a4)
+	bne.s 3b
+4:	tst.b (a4)
+	bne.s 4b
 	rts
 
 | a0 = 64 tested instructions, a1 = 64 baselines -> d0 = cycles per instruction (h32)
@@ -509,8 +566,10 @@ vdptests:
 	move.w #12000,d7
 1:	move.b (a4),d0
 	cmp.b d5,d0
-	bcc.s 2f
-	tst.b d0
+	beq.s 2f
+	move.b d5,d1
+	addq.b #1,d1
+	cmp.b d1,d0
 	beq.s 2f
 	move.b d5,d2
 	lsl.w #8,d2
@@ -564,7 +623,10 @@ vdptests:
 	and.w (a6),d0
 	moveq #8,d1
 	CHECK "VBLANK AT V=E0", 0
-	WAITV 0xFF
+	tst.b PALF
+	beq.s 1f
+	WAITV 0xCA			| pal: the first ff is line 255, still in vblank
+1:	WAITV 0xFF
 	moveq #8,d0
 	and.w (a6),d0
 	moveq #0,d1
@@ -604,53 +666,29 @@ vdptests:
 	move.w #0x8114,(a6)
 	move.l #0x93009420,(a6)
 	bsr dmarom
-	lea dmav(pc),a0
-	move.w #0x4000,d3
-	bsr rate
-	move.l #205,d1
-	CHECK "DMA VRAM H40 BLANK", 2
+	RATE "DMA VRAM H40 BLANK", dmav, 0x4000, 205, 2
 	move.w #0x8154,(a6)
 	move.l #0x93009404,(a6)
 	bsr dmarom
-	lea dmav(pc),a0
-	move.w #0x800,d3
-	bsr rate
-	moveq #18,d1
-	CHECK "DMA VRAM H40 ACTIVE", 1
+	RATE "DMA VRAM H40 ACTIVE", dmav, 0x800, 18, 1
 	move.w #0x8114,(a6)
 	move.l #0x93009420,(a6)
 	bsr dmarom
-	lea dmac(pc),a0
-	move.w #0x2000,d3
-	bsr rate
-	move.l #198,d1
-	CHECK "DMA CRAM H40 BLANK", 2
+	RATE "DMA CRAM H40 BLANK", dmac, 0x2000, 198, 2
 	bsr h32
 	move.l #0x93009420,(a6)
 	bsr dmarom
-	lea dmav(pc),a0
-	move.w #0x4000,d3
-	bsr rate
-	move.l #167,d1
-	CHECK "DMA VRAM H32 BLANK", 2
+	RATE "DMA VRAM H32 BLANK", dmav, 0x4000, 167, 2
 	move.w #0x8154,(a6)
 	move.l #0x93009404,(a6)
 	bsr dmarom
-	lea dmav(pc),a0
-	move.w #0x800,d3
-	bsr rate
-	moveq #16,d1
-	CHECK "DMA VRAM H32 ACTIVE", 1
+	RATE "DMA VRAM H32 ACTIVE", dmav, 0x800, 16, 1
 	bsr h40
 	move.w #0x8114,(a6)
 	move.w #0x8F01,(a6)
 	move.l #0x93009440,(a6)
 	move.w #0x9780,(a6)
-	lea dmaf(pc),a0
-	move.w #0x4000,d3
-	bsr rate
-	move.l #204,d1
-	CHECK "FILL H40 BLANK", 2
+	RATE "FILL H40 BLANK", dmaf, 0x4000, 204, 2
 	moveq #2,d0
 	and.w FILLST,d0
 	moveq #2,d1
@@ -659,21 +697,13 @@ vdptests:
 	move.w #0x8F01,(a6)
 	move.l #0x93009408,(a6)
 	move.w #0x9780,(a6)
-	lea dmaf(pc),a0
-	move.w #0x800,d3
-	bsr rate
-	moveq #17,d1
-	CHECK "FILL H40 ACTIVE", 1
+	RATE "FILL H40 ACTIVE", dmaf, 0x800, 17, 1
 	move.w #0x8114,(a6)
 	move.w #0x8F01,(a6)
 	move.l #0x93009420,(a6)
 	move.l #0x95009600,(a6)
 	move.w #0x97C0,(a6)
-	lea dmacp(pc),a0
-	move.w #0x2000,d3
-	bsr rate
-	moveq #102,d1
-	CHECK "COPY H40 BLANK", 2
+	RATE "COPY H40 BLANK", dmacp, 0x2000, 102, 2
 	move.w #0x8F02,(a6)
 	move.w #0x8104,(a6)
 | fill writes the first word as is, then the high byte at address ^ 1 (exodus TestDMAFillDataPortWritesVRAM)
@@ -684,10 +714,7 @@ vdptests:
 	move.l #0x40000082,(a6)
 	move.w #0x1234,(a5)
 	bsr dmawait
-	SETV VRAMR, 0x8000
-	move.w (a5),d0
-	swap d0
-	move.w (a5),d0
+	VRD2 0x8000
 	move.l #0x12341212,d1
 	CHECK "FILL BYTE ORDER", 0
 | vram copy byte addressing (exodus TestDMACopy cases 1 and 2)
@@ -802,6 +829,178 @@ vdptests:
 	moveq #0,d0
 	move.l d0,(a5)
 	move.w #0x8104,(a6)
+| interrupt latency: nemesis logic analyzer (vdp-internals thread) flags hint with the v increment
+| (9-bit h 14a h40, 10a h32), so as v becomes r10, and vint at h 001; the 68000 then needs ~62
+| cycles to the handler's read (ipl sync, nop end, 44 cycle exception + ~10 e clock autovector)
+	bsr h40
+	bsr intpos
+	moveq #0,d0
+	move.b HINTHV,d0
+	moveq #0x3F,d1
+	CHECK "HINT LINE R10=3F", 0
+	moveq #0,d0
+	move.b HINTHV+1,d0
+	move.l #0xED,d1
+	CHECK "HINT HANDLER H40", 3
+	moveq #0,d0
+	move.b VINTHV+1,d0
+	moveq #0x1B,d1
+	CHECK "VINT HANDLER H40", 3
+	bsr h32
+	bsr intpos
+	moveq #0,d0
+	move.b HINTHV+1,d0
+	move.l #0xEF,d1
+	CHECK "HINT HANDLER H32", 3
+	moveq #0,d0
+	move.b VINTHV+1,d0
+	moveq #0x16,d1
+	CHECK "VINT HANDLER H32", 3
+| lines between two v counter jumps: 262 ntsc, 313 pal (nemesis, vdp-internals thread)
+	moveq #0,d0
+	moveq #1,d2
+	move.b (a4),d5
+1:	move.b (a4),d1
+	cmp.b d5,d1
+	beq.s 1b
+	addq.w #1,d0
+	addq.b #1,d5
+	exg d1,d5
+	cmp.b d1,d5
+	beq.s 1b
+	subq.w #1,d2
+	bmi.s 2f
+	moveq #0,d0
+	bra.s 1b
+2:	move.l #262,d1
+	tst.b PALF
+	beq.s 3f
+	move.w #313,d1
+3:	CHECK "LINES PER FRAME", 0
+| 68k data port writes and reads use the same external slots as dma: one byte per slot,
+| 18 slots per h40 line, 16 per h32 line (genvdp dma table, nemesis slot maps)
+	move.w #0x8144,(a6)
+	RATE "FIFO VRAM H32 ACTIVE", fifow, 0x800, 16, 1
+	bsr h40
+	RATE "FIFO VRAM H40 ACTIVE", fifow, 0x800, 18, 1
+	RATE "VRAM READ H40 ACTIVE", fifor, 0x800, 18, 1
+| a read waits for the fifo to drain before its prefetch (nemesis, dma-and-fifo thread)
+	WAITV 0x40
+	SETV VRAMW, 0x8000
+	move.l #0x11112222,(a5)
+	move.l #0x33334444,(a5)
+	SETV VRAMR, 0x8006
+	moveq #0,d0
+	move.w (a5),d0
+	move.l #0x4444,d1
+	CHECK "READ WAITS FOR FIFO", 0
+	move.w #0x8104,(a6)
+| 128kb mode on a 64kb console: words go to the interleaved address and only the low byte
+| lands (nemesis via railgun wiki "garbled", blastem write_vram_word)
+	SETV VRAMW, 0x4000
+	moveq #0,d0
+	move.w d0,(a5)
+	SETV VRAMW, 0x8000
+	move.w d0,(a5)
+	move.w #0x8184,(a6)
+	SETV VRAMW, 0x8000
+	move.w #0x1234,(a5)
+1:	btst #1,(a6)
+	beq.s 1b
+	move.w #0x8104,(a6)
+	VRD2 0x4000
+	SETV VRAMR, 0x8000
+	move.w (a5),d0
+	move.l #0x00340000,d1
+	CHECK "128K BIT ON 64K VRAM", 0
+| dma source wraps inside its 128kb block (exodus TestDMATransferSourceAddressWrapping)
+	move.w #0xABCD,0xFFFFFE
+	move.w #0x1357,RES
+	move.w #0x8114,(a6)
+	move.l #0x93029400,(a6)
+	move.l #0x95FF96FF,(a6)
+	move.w #0x977F,(a6)
+	move.l #0x40000082,(a6)
+	clr.w RES
+	VRD2 0x8000
+	move.l #0xABCD1357,d1
+	CHECK "DMA SOURCE WRAP 128K", 0
+| fill at an odd address with increment 2: first word byte swapped, then the high byte at
+| address ^ 1 for each of the length steps (exodus TestDMAFillToVRAMV2 hardware row 5)
+	SETV VRAMW, 0x8000
+	move.l #0xEEEEEEEE,d0
+	moveq #7,d7
+1:	move.l d0,(a5)
+	dbf d7,1b
+	move.l #0x93059400,(a6)
+	move.w #0x9780,(a6)
+	move.l #0x40030082,(a6)
+	moveq #0x7F,d7			| exodus waits before the data write too
+2:	dbf d7,2b
+	move.w #0x68AC,(a5)
+	bsr dmawait
+	VRD2 0x8002
+	move.l #0xAC6868EE,d1
+	CHECK "FILL ODD INC 2 START", 0
+	VRD2 0x800C
+	move.l #0x68EEEEEE,d1
+	CHECK "FILL ODD INC 2 END", 0
+| active display dma started at a line boundary: 9 words per h40 line (genvdp dma table),
+| the last 4 words still sit in the fifo when the 68k resumes
+	DMALINES "DMA ACT 32W LINES", 32, 3
+	DMALINES "DMA ACT 41W LINES", 41, 4
+| length 0 means 0x10000 (railgun wiki dma: the length is decremented before the zero test)
+	SETV VRAMW, 0x4000
+	moveq #0,d0
+	move.w d0,(a5)
+	move.w #0x8114,(a6)
+	move.l #0x93009400,(a6)
+	move.w #0x9780,(a6)
+	move.l #0x40000082,(a6)
+	move.w #0x7788,(a5)
+	bsr dmawait
+	SETV VRAMR, 0x4000
+	moveq #0,d0
+	move.w (a5),d0
+	moveq #0x77,d1
+	CHECK "FILL LENGTH 0 = 64K", 0
+	move.w #0x8104,(a6)
+	rts
+
+| hint with r10 = 3f and the next vint -> HINTHV, VINTHV; a stale pending interrupt fires first
+| and gets overwritten
+intpos:
+	move.w #0x8144,(a6)
+	WAITV 0xF0
+	move.w #0x8A3F,(a6)
+	move.w #0x8014,(a6)
+	WAITV 0x3E
+	move.w #0x2300,sr
+	bsr sled
+	move.w #0x2700,sr
+	move.w #0x8004,(a6)
+	move.w #0x8A00,(a6)
+	move.w #0x8164,(a6)
+	WAITV 0xDF
+	move.w #0x2500,sr
+	bsr sled
+	move.w #0x2700,sr
+	move.w #0x8104,(a6)
+	rts
+sled:	.rept 300
+	nop
+	.endr
+	rts
+
+fifow:	SETV VRAMW, 0x8000
+	move.w #0x3FF,d7
+1:	move.w d7,(a5)
+	dbf d7,1b
+	rts
+fifor:	SETV VRAMR, 0x8000
+	move.w #0x3FF,d7
+1:	move.w (a5),d0
+	dbf d7,1b
 	rts
 
 | shows the sprites for one frame -> d0 = status & 0x60 read after line 0x80
@@ -948,6 +1147,72 @@ bustests:
 	andi.l #0xFF,d0
 	moveq #40,d1
 	CHECK "Z80 INTS 10 FRAMES", 2
+| unused bus bits read the msb of the next opcode with the lsb zero (gen-hw.txt, memtest_68k
+| hardware column: 4e00 at 400000, a00000 without the bus, a11200, a11100 + busack)
+	OPENBUS "OPEN BUS 400000", 0x400000, 0x4E00
+	OPENBUS "OPEN BUS Z80 NO BUSREQ", Z80RAM, 0x4E00
+	OPENBUS "OPEN BUS A11200", Z80RST, 0x4E00
+	OPENBUS "OPEN BUS A11100 RUN", BUSREQ, 0x4F00
+	OPENBUS "OPEN BUS C00018", 0xC00018, 0x4E71
+| the z80 grants the bus at the end of its current machine cycle, at most 5 t-states (75 mclk)
+| for the halt loop (z80 user manual, busreq timing); busack rises right after the release
+	lea BUSREQ,a1
+	move.w #0x100,(a1)
+	nop
+	nop
+	nop
+	moveq #1,d0
+	and.b (a1),d0
+	moveq #0,d1
+	CHECK "BUSACK 3 NOPS AFTER REQ", 0
+	OPENBUS "OPEN BUS A11100 REQ", BUSREQ, 0x4E00
+	move.w #0,(a1)
+	moveq #1,d0
+	and.b (a1),d0
+	moveq #1,d1
+	CHECK "BUSACK AT RELEASE", 0
+| z80 ram is unreachable while the z80 is in reset and writes are ignored, busack reads 1
+| even with busreq (gen-hw.txt 2.2)
+	bsr zreq
+	lea Z80RAM+0x1E00,a1
+	move.b #0x11,(a1)
+	move.w #0,Z80RST
+	moveq #1,d0
+	and.b BUSREQ,d0
+	moveq #1,d1
+	CHECK "BUSACK IN RESET", 0
+	move.b #0x5A,(a1)
+	move.w #0x100,Z80RST
+	bsr zreq
+	moveq #0,d0
+	move.b (a1),d0
+	moveq #0x11,d1
+	CHECK "Z80 RAM IN RESET+REQ", 0
+	move.w #0,Z80RST
+	bsr zrel
+	move.b #0x5A,(a1)
+	move.w #0x100,Z80RST
+	bsr zreq
+	moveq #0,d0
+	move.b (a1),d0
+	moveq #0x11,d1
+	CHECK "Z80 RAM IN RESET NO REQ", 0
+	bsr zrel
+| each z80 access to the 68k bus stalls the 68000 ~9.7 cycles (jgenesis timing.rs, measured
+| with a test rom on hardware); in tenths of a cycle, ram loop as the baseline
+	bsr h32
+	lea zram(pc),a0
+	bsr zcost
+	move.l d0,d4
+	lea zbank(pc),a0
+	bsr zcost
+	sub.l d4,d0
+	mulu #200,d0
+	mulu #7,d1
+	divu d1,d0
+	andi.l #0xFFFF,d0
+	moveq #97,d1
+	CHECK "Z80 BANK 68K STALL X10", 10
 	lea z80halt(pc),a0
 	moveq #1,d0
 	bsr z80load
@@ -992,7 +1257,22 @@ bustests:
 	bsr u2cyc
 	move.l #22032,d1
 	CHECK "YM TIMER B 10 TICKS", 1300
+| the status register answers on all four addresses (nemesis, ym2612 reference thread)
 	lea YM,a0
+	YMW 0x27, 0x30
+	YMW 0x24, 0xFF
+	YMW 0x25, 0x03
+	YMW 0x27, 0x15
+1:	btst #0,(a0)
+	beq.s 1b
+	moveq #1,d0
+	and.b 2(a0),d0
+	moveq #1,d1
+	CHECK "YM STATUS AT A04002", 0
+	moveq #1,d0
+	and.b 3(a0),d0
+	moveq #1,d1
+	CHECK "YM STATUS AT A04003", 0
 	YMW 0x27, 0x30
 	bsr zrel
 | pad: th=0 forces left/right low; the 3rd th low of a 6-button pad reads 0000;
@@ -1037,6 +1317,32 @@ bustests:
 	move.b #0x40,PAD
 	rts
 
+| a0 = z80 loop -> d0 = h32 units of rloop while it runs, d1 = its read count
+zcost:	moveq #zram_end-zram-1,d0
+	bsr z80load
+	move.w #0,Z80RST		| held until the timed run
+	lea zcrun(pc),a0
+	bsr timeit
+	move.l d0,-(sp)
+	bsr zreq
+	moveq #0,d1
+	move.b Z80RAM+0x1F11,d1
+	lsl.w #8,d1
+	move.b Z80RAM+0x1F10,d1
+	bsr zrel
+	move.l (sp)+,d0
+	rts
+zcrun:	move.w #0x100,Z80RST
+	bsr rloop
+	move.w #0x100,BUSREQ
+	rts
+
+| a0 = address -> d0 = word read, the nop is the last prefetch before it
+obus:	moveq #0,d0
+	move.w (a0),d0
+	nop
+	rts
+
 ymbusy:	lea YM,a0
 	move.b #0x2B,(a0)
 	move.b #0,1(a0)
@@ -1073,6 +1379,16 @@ z80prog:
 	.space 0x38-(.-z80prog)
 	.byte 0x21, 0x02, 0x1F, 0x34, 0xFB, 0xC9	| ld hl,1f02h, inc (hl), ei, ret
 z80prog_end:
+| bank 0, then count reads of \addr in hl, stored at $1f10
+	.macro ZLOOP addr
+	.byte 0xF3, 0x21, 0x00, 0x60, 0x06, 0x09, 0xAF	| di, ld hl,6000h, ld b,9, xor a
+	.byte 0x77, 0x10, 0xFD, 0x21, 0x00, 0x00	| ld (hl),a, djnz, ld hl,0
+	.byte 0x3A, \addr&0xFF, \addr>>8, 0x23		| ld a,(addr), inc hl
+	.byte 0x22, 0x10, 0x1F, 0x18, 0xF7		| ld (1f10h),hl, jr
+	.endm
+zram:	ZLOOP 0x1000
+zram_end:
+zbank:	ZLOOP 0x8000
 	.even
 
 | results screen: one line per test, pages flip every 3 seconds

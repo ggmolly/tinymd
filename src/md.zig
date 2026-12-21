@@ -152,6 +152,7 @@ pub const Md = struct {
     refresh: u64 = 0,
     last_sync: u64 = 0,
     open_bus: u16 = 0,
+    bank_waits: u8 = 0,
     pal: bool = false,
     version: u8 = 0xa0,
 
@@ -285,24 +286,29 @@ pub const Md = struct {
     pub const tas_writeback = false;
 
     pub fn read8(md: *Md, a: u32) u8 {
-        md.access(a);
+        md.access();
+        defer md.settle(a);
         return md.load8(a, &md.clock);
     }
     pub fn read16(md: *Md, a: u32) u16 {
-        md.access(a);
+        md.access();
+        defer md.settle(a);
         md.open_bus = md.load16(a, &md.clock);
         return md.open_bus;
     }
     pub fn write8(md: *Md, a: u32, v: u8) void {
-        md.access(a);
+        md.access();
         md.store8(a, v, &md.clock);
+        md.settle(a);
     }
     pub fn write16(md: *Md, a: u32, v: u16) void {
-        md.access(a);
+        md.access();
         md.store16(a, v, &md.clock);
+        md.settle(a);
     }
     pub fn idle(md: *Md, cycles: u32) void {
         md.clock += cycles * m68k_cycle;
+        md.refreshDelay();
     }
     pub fn ipl(md: *Md) u3 {
         md.sync();
@@ -310,21 +316,32 @@ pub const Md = struct {
     }
     pub fn iack(md: *Md, level: u3) void {
         md.vdp.iack(level);
+        // vpa autovector cycle waits for the e clock (cpu clock / 10): 9 to 18 clocks (fx68k vma logic)
+        md.clock += (9 + (11 - md.clock / m68k_cycle % 10) % 10) * m68k_cycle;
     }
 
-    fn access(md: *Md, a: u32) void {
-        // dram refresh steals 2 cycles every 128, io and vdp accesses never wait for it (blastem model)
-        const interval = 128 * m68k_cycle;
-        md.refresh += md.clock - md.last_sync;
-        md.last_sync = md.clock;
-        md.clock += md.refresh / interval * 2 * m68k_cycle;
-        md.refresh %= interval;
-        if (a >= 0xa00000 and a < 0xe00000) {
-            md.refresh = (md.refresh + md.clock - md.last_sync + 4 * m68k_cycle) % interval;
-            md.last_sync = md.clock + 4 * m68k_cycle;
-        }
+    // dram refresh steals 2 cycles every 128 (blastem model)
+    const refresh_interval = 128 * m68k_cycle;
+
+    fn access(md: *Md) void {
+        md.refreshDelay();
         md.clock += 4 * m68k_cycle;
         md.sync();
+    }
+
+    // paid as time passes, not at the next access, so a long stop leaves no debt behind
+    fn refreshDelay(md: *Md) void {
+        md.refresh += md.clock - md.last_sync;
+        md.last_sync = md.clock;
+        md.clock += md.refresh / refresh_interval * 2 * m68k_cycle;
+        md.refresh %= refresh_interval;
+    }
+
+    // io and vdp accesses never wait for refresh, nor does the time the 68000 spent stalled or halted by dma
+    fn settle(md: *Md, a: u32) void {
+        if (a < 0xa00000 or a >= 0xe00000) return;
+        md.refresh = (md.refresh + md.clock - md.last_sync) % refresh_interval;
+        md.last_sync = md.clock;
     }
 
     pub fn dmaRead(md: *Md, a: u32) u16 {
@@ -334,21 +351,26 @@ pub const Md = struct {
     fn load16(md: *Md, a: u32, clock: *u64) u16 {
         return switch (a >> 16) {
             0x00...0x3f => md.cartRead(a),
-            0xa0 => if (md.zRead(a)) |v| @as(u16, v) * 0x0101 else md.open_bus,
+            0xa0 => if (md.zRead(a)) |v| @as(u16, v) * 0x0101 else md.floating(),
             0xa1 => if (a & 0xffe0 == 0)
                 @as(u16, md.ioRead(a, clock.*)) * 0x0101
             else
-                @as(u16, md.ctrlRead(a)) << 8 | (md.open_bus & 0xff),
+                @as(u16, md.ctrlRead(a)) << 8,
             0xc0...0xdf => md.vdpRead(a, clock),
             0xe0...0xff => std.mem.readInt(u16, md.ram[a & 0xfffe ..][0..2], .big),
-            else => md.open_bus,
+            else => md.floating(),
         };
+    }
+
+    // unmapped reads see the prefetched opcode's high byte, the low byte reads 0 (gen-hw.txt)
+    fn floating(md: *const Md) u16 {
+        return md.open_bus & 0xff00;
     }
 
     fn load8(md: *Md, a: u32, clock: *u64) u8 {
         return switch (a >> 16) {
-            0xa0 => md.zRead(a) orelse byteOf(md.open_bus, a),
-            0xa1 => if (a & 0xffe0 == 0) md.ioRead(a, clock.*) else if (a & 1 == 0) md.ctrlRead(a) else @truncate(md.open_bus),
+            0xa0 => md.zRead(a) orelse byteOf(md.floating(), a),
+            0xa1 => if (a & 0xffe0 == 0) md.ioRead(a, clock.*) else if (a & 1 == 0) md.ctrlRead(a) else 0,
             0xe0...0xff => md.ram[a & 0xffff],
             else => byteOf(md.load16(a & ~@as(u32, 1), clock), a),
         };
@@ -381,7 +403,7 @@ pub const Md = struct {
     fn cartRead(md: *const Md, a: u32) u16 {
         if (md.sramMapped(a)) return std.mem.readInt(u16, md.sram[a & 0xfffe ..][0..2], .big);
         const off = @as(u32, md.banks[a >> 19]) << 19 | (a & 0x7fffe);
-        return if (off + 1 < md.rom.len) std.mem.readInt(u16, md.rom[off..][0..2], .big) else md.open_bus;
+        return if (off + 1 < md.rom.len) std.mem.readInt(u16, md.rom[off..][0..2], .big) else md.floating();
     }
 
     fn cartWrite(md: *Md, a: u32, v: u8) void {
@@ -416,10 +438,12 @@ pub const Md = struct {
         }
     }
 
-    // z80 accesses to the 68000 bus stall both cpus (blastem estimate), its own area locks up
+    // z80 accesses to the 68000 bus stall the z80 3 cycles and the 68000 9.7 on average (jgenesis
+    // hardware measurement), an access to its own area locks up
     fn bankAddr(md: *Md, a: u16) ?u32 {
         md.sub.clock += 3 * z80_cycle;
-        md.clock += 8 * m68k_cycle;
+        md.bank_waits = (md.bank_waits + 1) % 10;
+        md.clock += (9 + @as(u64, @intFromBool(md.bank_waits < 7))) * m68k_cycle;
         const b = md.sub.bank | (a & 0x7fff);
         return if (b >> 16 == 0xa0) null else b;
     }
@@ -453,11 +477,7 @@ pub const Md = struct {
 
     fn ctrlRead(md: *Md, a: u32) u8 {
         const open: u8 = @truncate(md.open_bus >> 8);
-        return switch (a & 0xff00) {
-            0x1100 => (open & 0xfe) | @intFromBool(!md.zBusOwned()),
-            0x1200 => (open & 0xfe) | @intFromBool(!md.sub.reset),
-            else => open,
-        };
+        return if (a & 0xff00 == 0x1100) (open & 0xfe) | @intFromBool(!md.zBusOwned()) else open;
     }
 
     fn ctrlWrite(md: *Md, a: u32, v: u8) void {

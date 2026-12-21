@@ -131,6 +131,7 @@ pub const Vdp = struct {
     vint_at: u64 = 0,
     field: bool = false,
     hv_latch: u16 = 0,
+    dbg: u3 = 0,
     ovf: bool = false,
     collide: bool = false,
     dot_ovf: bool = false,
@@ -168,7 +169,7 @@ pub const Vdp = struct {
         while (v.cycles <= until) v.slot(bus);
         const p = &pos[@intFromBool(v.h40())];
         const here = p[v.hslot];
-        const lc = p[if (v.h40()) 165 else 133];
+        const lc = p[if (v.h40()) 164 else 132];
         v.next_event = v.cycles + @min((lc + line_mclk - here) % line_mclk, (line_mclk - here) % line_mclk);
     }
 
@@ -177,7 +178,7 @@ pub const Vdp = struct {
         const r: u16 = switch (port) {
             0, 2 => v.dataRead(bus, clock),
             4, 6 => v.status(bus),
-            8...14 => if (v.regs[0] & 2 != 0) v.hv_latch else v.hv(),
+            8...14 => if (v.regs[0] & 2 != 0) v.hv_latch else v.hv(clock.*),
             else => 0,
         };
         v.run(bus, clock.*);
@@ -189,6 +190,7 @@ pub const Vdp = struct {
         switch (port) {
             0, 2 => v.dataWrite(bus, clock, value),
             4, 6 => v.ctrlWrite(bus, clock, value),
+            0x1c => v.dbg = @truncate(value >> 6),
             else => {},
         }
         v.run(bus, clock.*);
@@ -253,13 +255,15 @@ pub const Vdp = struct {
         return @as(u16, v.vram[a]) << 8 | v.vram[a +% 1];
     }
 
-    fn hv(v: *const Vdp) u16 {
+    fn hv(v: *const Vdp, at: u64) u16 {
         var l = v.vcounter;
         if (v.interlace()) {
             l = if (v.dbl()) l << 1 else l & 0x1fe;
             if (l & 0x100 != 0) l |= 1;
         }
-        return (l << 8) | v.hslot;
+        // the h40 counter shows b6 and e4 for one pixel each (9-bit internal counter)
+        const h = if (v.hslot == 182 and v.h40() and v.cycles - at <= 8) 0xe4 else v.hslot;
+        return (l << 8) | h;
     }
 
     // catch the cpu clock up to the vdp after a stall, rounded to 68000 cycles
@@ -270,7 +274,6 @@ pub const Vdp = struct {
     fn slot(v: *Vdp, bus: anytype) void {
         const h = v.hslot;
         const wide = v.h40();
-        if (h == @as(u8, if (wide) 165 else 133)) v.advanceLine();
         if (v.vcounter == v.activeLines()) {
             if (h == 0) {
                 v.vint = true;
@@ -307,6 +310,7 @@ pub const Vdp = struct {
         if (v.dma and v.regs[23] & 0x80 == 0 and !no_dma) v.dmaSource(bus);
         v.cycles += slotLen(wide, h);
         v.hslot = nextH(wide, h);
+        if (v.hslot == @as(u8, if (wide) 165 else 133)) v.advanceLine();
     }
 
     fn colOf(h: u8) u8 {
@@ -532,7 +536,7 @@ pub const Vdp = struct {
         if (!v.pending) {
             v.address = v.address_hi | (value & 0x3fff);
             v.cd = (v.cd & 0x3c) | @as(u6, @truncate(value >> 14));
-            if (value & 0xc000 == 0x8000) return v.regWrite(@truncate(value >> 8), @truncate(value));
+            if (value & 0xc000 == 0x8000) return v.regWrite(@truncate(value >> 8), @truncate(value), clock.*);
             v.pending = true;
             return;
         }
@@ -557,15 +561,14 @@ pub const Vdp = struct {
         v.stallTo(clock);
     }
 
-    fn regWrite(v: *Vdp, r: u5, value: u8) void {
+    fn regWrite(v: *Vdp, r: u5, value: u8, at: u64) void {
         if (r >= 24) return;
-        if (r == 0 and value & 2 != 0 and v.regs[0] & 2 == 0) v.hv_latch = v.hv();
+        if (r == 0 and value & 2 != 0 and v.regs[0] & 2 == 0) v.hv_latch = v.hv(at);
         v.regs[r] = if (r == 7) value & 0x3f else value;
     }
 
     fn status(v: *Vdp, bus: anytype) u16 {
-        const B = @typeInfo(@TypeOf(bus)).pointer.child;
-        var s: u16 = if (@hasField(B, "open_bus")) bus.open_bus & 0xfc00 else 0;
+        var s: u16 = bus.open_bus & 0xfc00;
         if (v.fifo_n == 0) s |= 0x200;
         if (v.fifo_n == 4) s |= 0x100;
         if (v.vint) s |= 0x80;
@@ -573,7 +576,8 @@ pub const Vdp = struct {
         if (v.collide) s |= 0x20;
         if (v.interlace() and !v.field) s |= 0x10;
         if (v.state == .inactive or v.regs[1] & 0x40 == 0) s |= 8;
-        if (v.hslot > @as(u8, if (v.h40()) 178 else 233)) s |= 4;
+        // hblank: h40 b3-05, h32 93-04 (nemesis)
+        if (if (v.h40()) v.hslot > 0xb2 or v.hslot < 6 else v.hslot > 0x92 or v.hslot < 5) s |= 4;
         if (v.cd & 0x20 != 0) s |= 2;
         if (v.pal) s |= 1;
         v.pending = false;
@@ -687,7 +691,8 @@ pub const Vdp = struct {
                 // the column right after a left window ignores scroll wrap (window bug)
                 const a = if (v.window) v.tmp_a[v.off_a +% k] else if (v.window_edge) v.tmp_a[v.off_a +% ((k -% fa) & 15)] else v.tmp_a[v.off_a -% fa +% k];
                 const b = v.tmp_b[v.off_b -% fb +% k];
-                v.comp[border_l + x + i] = if (masked and i < 8) (if (sh) 0x40 else 0) else mix(sh, v.line[x + i], a, b, bg);
+                const s = v.line[x + i];
+                v.comp[border_l + x + i] = if (masked and i < 8) (if (sh) 0x40 else 0) else if (v.dbg == 0) mix(sh, s, a, b, bg) else v.debugMix(sh, s, a, b, bg);
             }
         }
         v.off_a +%= 16;
@@ -715,6 +720,15 @@ pub const Vdp = struct {
             }
         }
         return px & 0x3f | @as(u8, if (in == 0x80) 0x80 else if (in == 0) 0x40 else 0);
+    }
+
+    // debug register 0x1c: bit 0 blanks the layers, bits 1-2 force bg/sprite/a/b whose colour masks the result
+    fn debugMix(v: *const Vdp, sh: bool, s: u8, a: u8, b: u8, bg: u8) u8 {
+        const f = v.dbg >> 1 & 3;
+        const m = if (f == 0) bg else ([3]u8{ s, a, b })[f - 1] & 0x3f;
+        if (v.dbg & 1 != 0 or (s | a | b) & 15 == 0) return m;
+        const c = mix(sh, s, a, b, bg);
+        return if (f == 0) c else c & (0xc0 | m);
     }
 
     fn spriteLine(v: *const Vdp) u16 {
@@ -806,6 +820,7 @@ pub const Vdp = struct {
 };
 
 const TestBus = struct {
+    open_bus: u16 = 0,
     pub fn dmaRead(_: *TestBus, a: u32) u16 {
         return @truncate(a);
     }

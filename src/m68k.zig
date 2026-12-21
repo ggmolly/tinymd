@@ -55,6 +55,7 @@ pub fn M68k(comptime Bus: type) type {
         irc: u16 = 0,
         state: enum(u8) { run, stopped, halted } = .run,
         last_ipl: u3 = 0,
+        ipl: u3 = 0, // level sampled 4 clocks before the latest boundary
         prog: bool = false, // the current operand is pc relative (program space)
         fault_addr: u32 = 0,
         fault_info: u16 = 0,
@@ -83,7 +84,7 @@ pub fn M68k(comptime Bus: type) type {
                 cpu.trace = false;
                 return cpu.trap(9, cpu.pc -% 4) catch cpu.addressError();
             }
-            const lvl = bus.ipl();
+            const lvl = cpu.ipl;
             const nmi = lvl == 7 and cpu.last_ipl != 7;
             cpu.last_ipl = lvl;
             if (lvl > (cpu.sr >> 8 & 7) or nmi) {
@@ -92,7 +93,7 @@ pub fn M68k(comptime Bus: type) type {
                 cpu.idle(6);
                 return cpu.exception(@as(u8, lvl) + 24, ret, lvl) catch cpu.addressError();
             }
-            if (cpu.state == .stopped) return bus.idle(4);
+            if (cpu.state == .stopped) return cpu.idle(4);
             cpu.trace = cpu.sr & T != 0;
             cpu.prog = false;
             cpu.ipc = cpu.pc -% 2;
@@ -113,10 +114,10 @@ pub fn M68k(comptime Bus: type) type {
 
         fn rd(cpu: *Cpu, comptime W: type, addr: u32) Fault!W {
             switch (W) {
-                u8 => return cpu.bus.read8(addr & 0xffffff),
+                u8 => return cpu.cycle().read8(addr & 0xffffff),
                 u16 => {
                     try cpu.check(addr, false, cpu.prog);
-                    return cpu.bus.read16(addr & 0xffffff);
+                    return cpu.cycle().read16(addr & 0xffffff);
                 },
                 else => {
                     const hi: u32 = try cpu.rd(u16, addr);
@@ -128,10 +129,10 @@ pub fn M68k(comptime Bus: type) type {
         // long writes go high word first, unless lo_first (read-modify-write and predecrement)
         fn wr(cpu: *Cpu, comptime W: type, addr: u32, v: W, lo_first: bool) Fault!void {
             switch (W) {
-                u8 => cpu.bus.write8(addr & 0xffffff, v),
+                u8 => cpu.cycle().write8(addr & 0xffffff, v),
                 u16 => {
                     try cpu.check(addr, true, false);
-                    cpu.bus.write16(addr & 0xffffff, v);
+                    cpu.cycle().write16(addr & 0xffffff, v);
                 },
                 else => if (lo_first) {
                     try cpu.wr(u16, addr +% 2, @truncate(v), false);
@@ -147,7 +148,7 @@ pub fn M68k(comptime Bus: type) type {
         fn fetch(cpu: *Cpu) Fault!u16 {
             const w = cpu.irc;
             try cpu.check(cpu.pc, false, true);
-            cpu.irc = cpu.bus.read16(cpu.pc & 0xffffff);
+            cpu.irc = cpu.cycle().read16(cpu.pc & 0xffffff);
             cpu.pc +%= 2;
             return w;
         }
@@ -170,7 +171,16 @@ pub fn M68k(comptime Bus: type) type {
         }
 
         fn idle(cpu: *Cpu, n: u32) void {
-            if (n != 0) cpu.bus.idle(n);
+            if (n < 4) return if (n != 0) cpu.bus.idle(n);
+            cpu.bus.idle(n - 4);
+            cpu.cycle().idle(4);
+        }
+
+        // ipl reaches the interrupt latch ~3.5 clocks before the boundary (fx68k: 2 phi2
+        // synchronizer stages, latched at t3 of the last microcycle), so sample it 4 clocks early
+        fn cycle(cpu: *Cpu) *Bus {
+            cpu.ipl = cpu.bus.ipl();
+            return cpu.bus;
         }
 
         fn setSr(cpu: *Cpu, v: u16) void {
@@ -356,7 +366,7 @@ pub fn M68k(comptime Bus: type) type {
             try cpu.wr(u16, cpu.a[7] +% 4, @truncate(ret), false);
             if (lvl) |l| {
                 cpu.bus.iack(l);
-                cpu.idle(8);
+                cpu.idle(4);
             }
             try cpu.wr(u16, cpu.a[7], old, false);
             try cpu.wr(u16, cpu.a[7] +% 2, @truncate(ret >> 16), false);
@@ -885,7 +895,7 @@ pub fn M68k(comptime Bus: type) type {
                     const addr = try cpu.ea(u8, mode, reg);
                     const v = cpu.logic(try cpu.rd(u8, addr));
                     cpu.idle(2);
-                    if (Bus.tas_writeback) cpu.bus.write8(addr & 0xffffff, v | 0x80) else cpu.idle(4);
+                    if (Bus.tas_writeback) cpu.cycle().write8(addr & 0xffffff, v | 0x80) else cpu.idle(4);
                     return cpu.prefetch();
                 },
                 0x39 => return cpu.misc4e(op, reg),
@@ -1058,7 +1068,7 @@ pub fn M68k(comptime Bus: type) type {
             }
             cpu.setD(u16, reg, cnt);
             try cpu.check(target, false, true);
-            _ = cpu.bus.read16(target & 0xffffff);
+            _ = cpu.cycle().read16(target & 0xffffff);
             _ = try cpu.fetch();
             return cpu.prefetch();
         }

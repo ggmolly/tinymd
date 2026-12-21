@@ -52,7 +52,9 @@ const TestBus = struct {
     pub fn ipl(_: *TestBus) u3 {
         return 0;
     }
-    pub fn iack(_: *TestBus, _: u3) void {}
+    pub fn iack(b: *TestBus, _: u3) void {
+        b.add(.{ .kind = 'n', .len = 4 });
+    }
 };
 
 const Cpu = core.M68k(TestBus);
