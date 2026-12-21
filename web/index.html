@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tinymd</title>
+<style>
+  :root { color-scheme: dark; font: 15px system-ui, sans-serif; }
+  html, body { margin: 0; height: 100%; background: #000; color: #ddd; overflow: hidden; }
+  body { display: grid; place-items: center; }
+  canvas { image-rendering: pixelated; display: none; }
+  body.on canvas { display: block; }
+  body.on #hint { display: none; }
+  #hint label, button { cursor: pointer; text-decoration: underline; }
+  #open-menu { position: fixed; top: .5rem; right: .5rem; background: none; border: 0; color: #888; font-size: 1.4rem; text-decoration: none; }
+  #open-menu:hover { color: #fff; }
+  dialog { background: #111; color: #ddd; border: 1px solid #333; border-radius: 8px; padding: 1.2rem 1.5rem; min-width: 16rem; }
+  dialog::backdrop { background: #0008; }
+  dialog form { display: grid; grid-template-columns: auto 1fr; gap: .6rem 1rem; align-items: center; }
+  dialog .row { grid-column: 1 / -1; display: flex; gap: .5rem; flex-wrap: wrap; }
+  dialog button, dialog .file { background: #222; color: #ddd; border: 1px solid #444; border-radius: 4px; padding: .35rem .7rem; text-decoration: none; font: inherit; }
+  dialog button:hover, dialog .file:hover { background: #333; }
+  select, input[type=range] { font: inherit; }
+</style>
+</head>
+<body>
+<canvas id="screen"></canvas>
+<p id="hint">Drop a ROM or <label>choose one<input type="file" class="rom" hidden></label></p>
+<button id="open-menu" aria-label="Menu">☰</button>
+<dialog id="menu" closedby="any" aria-label="Menu">
+  <form method="dialog">
+    <div class="row">
+      <label class="file">Open ROM<input type="file" class="rom" hidden></label>
+      <button type="button" id="save">Save state</button>
+      <button type="button" id="load">Load state</button>
+      <button type="button" id="reset">Reset</button>
+    </div>
+    <label for="region">Region</label>
+    <select id="region"><option value="0">Auto</option><option value="1">Japan</option><option value="2">USA</option><option value="3">Europe</option></select>
+    <label for="six">Controller</label>
+    <select id="six"><option value="1">6-button</option><option value="0">3-button</option></select>
+    <label for="borders">Borders</label>
+    <select id="borders"><option value="0">Off</option><option value="1">On</option></select>
+    <label for="fit">Scaling</label>
+    <select id="fit"><option value="0">Integer</option><option value="1">Fit 4:3</option></select>
+    <label for="volume">Volume</label>
+    <input id="volume" type="range" min="0" max="10">
+    <div class="row"><button>Close</button></div>
+  </form>
+</dialog>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const canvas = $('screen'), ctx = canvas.getContext('2d'), menu = $('menu');
+const { instance } = await WebAssembly.instantiateStreaming(fetch('tinymd.wasm'));
+const md = instance.exports, mem = md.memory;
+const cfg = { region: 0, six: 1, borders: 0, fit: 0, volume: 8, ...JSON.parse(localStorage.tinymd || '{}') };
+let rom = null, audio = null, sramTimer = 0;
+
+// settings: every select/range maps 1:1 to a cfg key
+for (const k of ['region', 'six', 'borders', 'fit', 'volume']) {
+  $(k).value = cfg[k];
+  $(k).onchange = () => {
+    cfg[k] = +$(k).value;
+    localStorage.tinymd = JSON.stringify(cfg);
+    if (k === 'region' && rom) start();
+    if (k === 'six') md.setSix(cfg.six);
+    if (k === 'volume' && audio) audio.gain.gain.value = cfg.volume / 10;
+    layout();
+  };
+}
+
+// indexeddb key/value store for sram and save states
+const db = await new Promise((ok, err) => {
+  const r = indexedDB.open('tinymd', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('kv');
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => err(r.error);
+});
+const store = (mode) => db.transaction('kv', mode).objectStore('kv');
+const put = (k, v) => store('readwrite').put(v, `${rom.key}:${k}`);
+const get = (k) => new Promise((ok) => { const r = store('readonly').get(`${rom.key}:${k}`); r.onsuccess = () => ok(r.result); r.onerror = () => ok(); });
+
+async function open(file) {
+  if (!file) return;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes.length > 16 << 20) return;
+  saveSram();
+  new Uint8Array(mem.buffer, md.romPtr(), bytes.length).set(bytes);
+  rom = { key: `${file.name}:${bytes.length}`, len: bytes.length };
+  document.title = file.name;
+  await start();
+  menu.close();
+}
+
+async function start() {
+  md.start(rom.len, cfg.region, cfg.six);
+  const sram = await get('srm');
+  if (sram) new Uint8Array(mem.buffer, md.sramPtr(), md.sramLen()).set(sram.subarray(0, md.sramLen()));
+  await startAudio();
+  document.body.classList.add('on');
+}
+
+function saveSram() {
+  if (rom && md.sramDirty()) put('srm', new Uint8Array(mem.buffer, md.sramPtr(), md.sramLen()).slice());
+}
+
+const worklet = `registerProcessor('md', class extends AudioWorkletProcessor {
+  constructor(o) {
+    super(); this.q = []; this.pos = 0; this.n = 0; this.t = 0; this.step = o.processorOptions.rate / sampleRate;
+    this.port.onmessage = (e) => { if (e.data) { this.q.push(e.data); this.n += e.data.length / 2; } else { this.q = []; this.n = 0; } };
+  }
+  process(_, [out]) {
+    const [l, r = l] = out;
+    for (let i = 0; i < l.length; i++) {
+      const b = this.q[0];
+      if (!b) { l[i] = r[i] = 0; continue; }
+      const j = (this.pos | 0) * 2;
+      l[i] = b[j]; r[i] = b[j + 1];
+      this.pos += this.step;
+      this.n -= this.step;
+      if (this.pos * 2 >= b.length) { this.pos -= b.length / 2; this.q.shift(); }
+    }
+    if (++this.t % 8 === 0) this.port.postMessage(this.n);
+    return true;
+  }
+});`;
+
+async function startAudio() {
+  const rate = md.sampleRate();
+  if (audio?.rate === rate) return audio.node.port.postMessage(null);
+  audio?.ctx.close();
+  let ctx;
+  try { ctx = new AudioContext({ sampleRate: rate }); } catch { ctx = new AudioContext(); }
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([worklet], { type: 'text/javascript' })));
+  const node = new AudioWorkletNode(ctx, 'md', { outputChannelCount: [2], processorOptions: { rate } });
+  const gain = new GainNode(ctx, { gain: cfg.volume / 10 });
+  node.connect(gain).connect(ctx.destination);
+  audio = { ctx, node, gain, rate, queued: 0 };
+  node.port.onmessage = (e) => audio.queued = e.data;
+}
+
+// input: bit order of Buttons: up down left right b c a start z y x mode
+const keys = { ArrowUp: 0, ArrowDown: 1, ArrowLeft: 2, ArrowRight: 3, KeyX: 4, KeyC: 5, KeyZ: 6, Enter: 7, KeyD: 8, KeyS: 9, KeyA: 10, ShiftRight: 11 };
+const padMap = [[12, 0], [13, 1], [14, 2], [15, 3], [0, 4], [1, 5], [2, 6], [9, 7], [5, 8], [3, 9], [4, 10], [8, 11]];
+let held = 0, escOpens = false;
+addEventListener('keydown', (e) => {
+  audio?.ctx.resume();
+  if (e.code === 'Escape') escOpens = !menu.open;
+  if (e.code in keys && !menu.open) { held |= 1 << keys[e.code]; e.preventDefault(); }
+});
+// open on keyup: some browsers treat the opening escape keydown as a close request too
+addEventListener('keyup', (e) => {
+  if (e.code === 'Escape' && escOpens) { escOpens = false; menu.showModal(); }
+  if (e.code in keys) held &= ~(1 << keys[e.code]);
+});
+addEventListener('pointerdown', () => audio?.ctx.resume());
+function padBits(p) {
+  if (!p) return 0;
+  let b = 0;
+  for (const [i, bit] of padMap) if (p.buttons[i]?.pressed) b |= 1 << bit;
+  const [x, y] = p.axes;
+  return b | (y < -.5) | (y > .5) << 1 | (x < -.5) << 2 | (x > .5) << 3;
+}
+
+$('open-menu').onclick = () => menu.showModal();
+for (const input of document.querySelectorAll('.rom')) input.onchange = () => open(input.files[0]);
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', (e) => { e.preventDefault(); open(e.dataTransfer.files[0]); });
+$('reset').onclick = () => { if (rom) { md.reset(); menu.close(); } };
+$('save').onclick = () => { if (rom) { md.saveState(); put('state', new Uint8Array(mem.buffer, md.statePtr(), md.stateLen()).slice()); menu.close(); } };
+$('load').onclick = async () => {
+  const s = rom && await get('state');
+  if (!s) return;
+  new Uint8Array(mem.buffer, md.statePtr(), md.stateLen()).set(s.subarray(0, md.stateLen()));
+  md.loadState();
+  menu.close();
+};
+// fallback light dismiss for browsers without closedby
+if (!('closedBy' in HTMLDialogElement.prototype)) menu.onclick = (e) => {
+  const r = menu.getBoundingClientRect();
+  if (e.target === menu && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) menu.close();
+};
+
+function layout() {
+  const w = canvas.width, h = canvas.height, lines = h > 300 ? h / 2 : h;
+  let cw = innerHeight * 4 / 3, ch = innerHeight;
+  if (cfg.fit) { if (cw > innerWidth) { cw = innerWidth; ch = cw * 3 / 4; } }
+  else { const k = Math.max(1, Math.floor(Math.min(innerWidth * devicePixelRatio / w, innerHeight * devicePixelRatio / lines))) / devicePixelRatio; cw = w * k; ch = lines * k; }
+  canvas.style.width = `${cw}px`;
+  canvas.style.height = `${ch}px`;
+}
+addEventListener('resize', layout);
+
+function draw() {
+  const ptr = md.screen(cfg.borders), w = md.width(), h = md.height(), stride = md.stride();
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; layout(); }
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(mem.buffer, ptr, stride * h * 4), stride, h), 0, 0, 0, 0, w, h);
+}
+
+let last = 0, acc = 0;
+function loop(t) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(t - last, 100) / 1000;
+  last = t;
+  if (!rom || menu.open) return;
+  // run on wall time, nudged by up to 0.5% to keep ~50 ms of audio queued
+  const target = audio.rate * .05;
+  acc += dt * md.frameRate() * (1 + .005 * Math.max(-1, Math.min(1, (target - audio.queued) / target)));
+  const pads = navigator.getGamepads();
+  for (let n = 0; acc >= 1 && n < 4; n++, acc--) {
+    md.frame(held | padBits(pads[0]), padBits(pads[1]));
+    const s = new Int16Array(mem.buffer, md.audioPtr(), md.audioLen() * 2), f = new Float32Array(s.length);
+    for (let i = 0; i < s.length; i++) f[i] = s[i] / 32768;
+    audio.node.port.postMessage(f, [f.buffer]);
+  }
+  acc = Math.min(acc, 1);
+  draw();
+  if (t - sramTimer > 2000) { sramTimer = t; saveSram(); }
+}
+requestAnimationFrame(loop);
+addEventListener('pagehide', saveSram);
+</script>
+</body>
+</html>

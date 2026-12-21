@@ -1,0 +1,54 @@
+// sega's sn76489 (integrated in the vdp): 16-bit lfsr tapped at bits 0 and 3, period 0 acts as 1
+const std = @import("std");
+
+// 2 db per step, 15 is silence
+const volume = blk: {
+    var t: [16]i16 = undefined;
+    for (&t, 0..) |*e, i| e.* = if (i == 15) 0 else @intFromFloat(@round(4095 * std.math.pow(f64, 10, -@as(f64, i) / 10)));
+    break :blk t;
+};
+
+pub const Psg = struct {
+    tone: [3]u10 = .{ 0, 0, 0 },
+    noise: u3 = 0,
+    vol: [4]u4 = .{ 15, 15, 15, 15 },
+    latch: u3 = 0,
+    count: [4]u10 = .{ 0, 0, 0, 0 },
+    out: [4]u1 = .{ 0, 0, 0, 0 },
+    lfsr: u16 = 0x8000,
+
+    // latch byte: 1 rrr dddd, data byte: 0 x dddddd (upper tone bits, or the low 4 bits of other registers)
+    pub fn write(p: *Psg, v: u8) void {
+        if (v & 0x80 != 0) p.latch = @truncate(v >> 4);
+        const r = p.latch >> 1;
+        if (p.latch & 1 == 1) {
+            p.vol[r] = @truncate(v);
+        } else if (r == 3) {
+            p.noise = @truncate(v);
+            p.lfsr = 0x8000;
+        } else if (v & 0x80 != 0) {
+            p.tone[r] = (p.tone[r] & 0x3f0) | (v & 15);
+        } else p.tone[r] = (p.tone[r] & 15) | @as(u10, @as(u6, @truncate(v))) << 4;
+    }
+
+    pub fn tick(p: *Psg) i16 {
+        const src: u2 = if (p.noise & 3 == 3) 2 else 3;
+        const prev = p.out[src];
+        for (&p.count, &p.out, 0..) |*c, *o, i| {
+            const period: u10 = if (i < 3) p.tone[i] else @as(u10, 0x10) << @as(u2, @truncate(p.noise));
+            if (c.* >= period) {
+                c.* = 0;
+                o.* ^= 1;
+            }
+            c.* +%= 1;
+        }
+        // the lfsr shifts on rising edges of its input, white noise feeds back bits 0 ^ 3
+        if (p.out[src] & ~prev == 1) {
+            const fb = if (p.noise & 4 != 0) @popCount(p.lfsr & 9) & 1 else p.lfsr & 1;
+            p.lfsr = p.lfsr >> 1 | @as(u16, fb) << 15;
+        }
+        var sum: i16 = 0;
+        for (p.out[0..3], p.vol[0..3]) |o, v| sum += if (o == 1) volume[v] else 0;
+        return sum + if (p.lfsr & 1 == 1) volume[p.vol[3]] else 0;
+    }
+};

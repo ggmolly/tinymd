@@ -1,0 +1,14 @@
+.{
+    .name = .tinymd,
+    .version = "0.0.1",
+    .dependencies = .{
+        .sdl3_mingw = .{
+            .url = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-devel-3.4.22-mingw.tar.gz",
+            .hash = "N-V-__8AAFB_LQEUkNyiNHyXNgJPTB9hVJsn2Xn67P4KTGeu",
+            .lazy = true,
+        },
+    },
+    .minimum_zig_version = "0.17.1",
+    .paths = .{""},
+    .fingerprint = 0xaf06980cd275bd58,
+}
