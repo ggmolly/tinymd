@@ -210,7 +210,7 @@ pub const Ym2612 = struct {
         y.eg_timer_inc = 0;
         y.eg_quotient = if (y.cycles == 1) 2 else 0;
         // the line also acts as an address strobe: a write in the next clock has no edge and is lost
-        y.write_a = 3;
+        y.write_a = 2;
     }
 
     pub fn write(y: *Ym2612, port: u2, v: u8) void {

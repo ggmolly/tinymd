@@ -92,7 +92,7 @@ pub fn build(b: *std.Build) void {
     ym.root_module.addCSourceFile(.{ .file = b.path("refs/emu/Nuked-MD/fm.c"), .flags = &.{"-O3"} });
     const run_ym = b.addRunArtifact(ym);
     run_ym.addPassthruArgs();
-    b.step("test-ym", "Run the YM2612 in lockstep with Nuked-MD: test-ym [fuzz]").dependOn(&run_ym.step);
+    b.step("test-ym", "Run the YM2612 in lockstep with Nuked-MD: test-ym [fuzz [seed]]").dependOn(&run_ym.step);
 
     // accuracy test rom: assemble, link, then pad and checksum into zig-out/tinymd-test.bin
     const fix = b.addRunArtifact(b.addExecutable(.{ .name = "romfix", .root_module = b.createModule(.{

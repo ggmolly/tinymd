@@ -1,6 +1,6 @@
 // lockstep test of src/ym2612.zig against the gate level core of Nuked-MD, plus speed and output range
-// usage: test-ym         fixed sweeps
-//        test-ym fuzz    random writes after the sweeps
+// usage: test-ym                fixed sweeps
+//        test-ym fuzz [seed]    random writes only
 const std = @import("std");
 const core = @import("md");
 const c = @import("c");
@@ -110,13 +110,14 @@ pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const r = try init.gpa.create(Rig);
     r.* = .{};
+    if (args.len > 1 and std.mem.eql(u8, args[1], "fuzz"))
+        return fuzz(r, if (args.len > 2) try std.fmt.parseInt(u64, args[2], 0) else 0x2612);
     try registers(r);
     try ssgEg(r);
     try timers(r);
     try resets(r);
     try testRegisters(r);
     std.debug.print("ym2612: {d} clocks identical to the gate level core\n", .{r.clocks});
-    if (args.len > 1 and std.mem.eql(u8, args[1], "fuzz")) try fuzz(r);
     ranges();
     speed(init.io);
 }
@@ -182,6 +183,8 @@ fn resets(r: *Rig) !void {
     for (1..96) |hold| {
         r.reset(96 + hold % 24);
         r.reset(hold);
+        // an address write in the first clock after the release is lost, later ones are not
+        try r.run(hold % 4);
         try r.poke(0x26, 0xff, 4, 36);
         try r.poke(0x27, 0x0a, 4, 400);
         try r.voices(4, 0);
@@ -201,12 +204,14 @@ fn testRegisters(r: *Rig) !void {
     };
 }
 
-fn fuzz(r: *Rig) !void {
-    var prng = std.Random.DefaultPrng.init(0x2612);
+fn fuzz(r: *Rig, seed: u64) !void {
+    errdefer std.debug.print("fuzz seed {d}\n", .{seed});
+    var prng = std.Random.DefaultPrng.init(seed);
     const rnd = prng.random();
-    const start = r.clocks;
     for (0..24) |seg| {
         r.reset(96);
+        // half of the segments start with every voice playing, some of them with ssg-eg
+        if (seg >= 12) try r.voices(rnd.int(u3), rnd.int(u4));
         const gap: u32 = @as(u32, 2) << @intCast(seg % 12);
         var data_port: ?u2 = null;
         for (0..1 << 18) |_| {
@@ -218,7 +223,7 @@ fn fuzz(r: *Rig) !void {
             try r.run(1);
         }
     }
-    std.debug.print("ym2612 fuzz: {d} clocks identical\n", .{r.clocks - start});
+    std.debug.print("ym2612 fuzz seed {d}: {d} clocks identical\n", .{ seed, r.clocks });
 }
 
 // mostly meaningful registers, sometimes test registers or anything

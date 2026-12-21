@@ -118,7 +118,7 @@ ym2612.zig `if (c == 1) y.tb_subcnt += 1;` `if (c == 1) y.tb_subcnt += 2;` YM TI
 ym2612.zig `} else t.flag |= t.overflow & t.enable;` `} else t.flag ^= t.overflow & t.enable;` YM TA FLAG STICKY
 ym2612.zig `t.reset = 0;\n            t.flag = 0;` `t.reset = 0;` YM TA RESET CLEARS
 ym2612.zig `} else t.flag |= t.overflow & t.enable;` `} else t.flag |= t.overflow;` YM TA NO FLAG DISABLED
-ym2612.zig `if ((tick and t.load_lock == 1) or test_inc)` `if (tick or test_inc)` YM TA STOPPED LOAD=0; YM TB STOPPED LOAD=0
+ym2612.zig `if ((tick and t.load_lock == 1) or test_inc)` `if (tick or test_inc)` `t.cnt = if (t.load_lock == 1) time & ((1 << bits) - 1) else 0;` `t.cnt = time & ((1 << bits) - 1);` YM TA STOPPED LOAD=0; YM TB STOPPED LOAD=0
 ym2612.zig `load |= ~t.load_lock & t.load;` `load |= 0;` YM TA LOAD RESTARTS
 ym2612.zig `    status: u8 = 0,` `    status: u8 = 0,\n    prev: u8 = 0,` `y.status_time = 300000;` `y.status_time = 300000;\n            y.prev = y.status;` `return if (y.status_time != 0) y.status else 0;` `return if (port == 2) y.prev else if (y.status_time != 0) y.status else 0;` YM A04002 AFTER A04000
 
