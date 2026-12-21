@@ -1,6 +1,6 @@
-| tinymd rendering test rom: a fixed sequence of deterministic scenes, each held HOLD frames
-| headless `scenes` mode hashes every scene once READY is set and compares it to render.ref
-| ram: 'TMDR' at $ff0000, u16 scene index, u32 name ptr, u8 ready, u8 done (first pass over)
+| tinymd rendering test rom: deterministic scenes picked with pad 1, right/a/c next, left/b previous
+| headless `scenes` mode hashes every scene once READY is set, compares it to render.ref, presses right
+| ram: 'TMDR' at $ff0000, u16 scene index, u32 name ptr, u8 ready
 
 	.equ VDATA, 0xC00000
 	.equ VCTRL, 0xC00004
@@ -9,12 +9,11 @@
 	.equ SCENE, 0xFF0004
 	.equ NAME, 0xFF0006
 	.equ READY, 0xFF000A
-	.equ DONE, 0xFF000B
 	.equ VFLAG, 0xFF0010
+	.equ PADL, 0xFF0012		| pad 1 buttons of the last read
 	.equ HLIST, 0xFF0018		| hint list of the scene, a4 restarts from it every vblank
 	.equ R1, 0xFF001C		| reg 1 value shown by the scene
 	.equ PALF, 0xFF001E
-	.equ HOLD, 8
 	.equ VRAMW, 0x40000000
 	.equ CRAMW, 0xC0000000
 	.equ VSRAMW, 0x40000010
@@ -114,6 +113,7 @@ start:
 3:	rol.l #8,d0
 	move.b d0,0xC00011
 	dbf d1,3b
+	move.b #0x40,0xA10009		| pad 1 th as output
 	lea base(pc),a0
 	bsr regs
 	SETV VRAMW, 0			| font as tiles $00-$3f (ascii - $20), colour 15
@@ -135,14 +135,10 @@ start:
 	move.l #0x544D4452,MAGIC	| 'TMDR'
 	move.w #0x2300,sr
 
-scenes:	lea scenelist(pc),a2
-	moveq #0,d5
-next:	move.l (a2)+,d0
-	bne.s 1f
-	st DONE
-	bra.s scenes
-1:	movea.l d0,a3			| name
-	movea.l (a2)+,a1		| commands
+	lea scenelist(pc),a2
+	moveq #8,d6			| list step: 8 next, -8 previous
+show:	movea.l (a2),a3			| name
+	movea.l 4(a2),a1		| commands
 	bsr vblank
 	sf READY
 	lea base(pc),a0
@@ -152,10 +148,13 @@ next:	move.l (a2)+,d0
 	bsr clear
 	bsr cmds
 	tst.w d0
-	bne.w next			| pal only scene on ntsc
-	move.w d5,SCENE
+	bne.w step			| pal only scene on ntsc
+	move.l a2,d0
+	lea scenelist(pc),a0
+	sub.l a0,d0
+	lsr.w #3,d0
+	move.w d0,SCENE
 	move.l a3,NAME
-	addq.w #1,d5
 	move.l a3,a0			| name at the top left of planes a and window
 	SETV VRAMW, 0xC000
 	bsr text
@@ -169,13 +168,48 @@ next:	move.l (a2)+,d0
 4:	move.w R1,d0
 	ori.w #0x8120,d0		| vint stays on
 	move.w d0,(a6)
-	moveq #HOLD-1,d7
-2:	bsr vblank
-	cmpi.w #HOLD-4,d7
-	bne.s 3f
+	moveq #4,d7
+hold:	bsr vblank
+	subq.w #1,d7
+	bne.s 1f
 	st READY			| 3 full frames shown
-3:	dbf d7,2b
-	bra.w next
+1:	bsr pad
+	moveq #8,d6
+	moveq #0x68,d1			| right, c or a: next scene
+	and.b d0,d1
+	bne.s step
+	moveq #-8,d6
+	andi.b #0x14,d0			| left or b: previous scene
+	beq.s hold
+step:	adda.w d6,a2
+	tst.l (a2)
+	bne.w show
+	lea scenelist(pc),a2		| past either end of the list: wrap around
+	tst.w d6
+	bpl.w show
+	lea scenes_end-8(pc),a2
+	bra.w show
+
+| d0 = pad 1 buttons pressed since the last call: bits 0-5 up down left right b c, 6 a, 7 start
+pad:	lea 0xA10003,a0
+	move.b #0,(a0)			| th low: a and start in bits 4-5
+	nop
+	nop
+	move.b (a0),d0
+	move.b #0x40,(a0)
+	nop
+	nop
+	move.b (a0),d1
+	lsl.b #2,d0
+	andi.b #0xC0,d0
+	andi.b #0x3F,d1
+	or.b d1,d0
+	not.b d0			| buttons are active low
+	move.b PADL,d1
+	move.b d0,PADL
+	not.b d1
+	and.b d1,d0
+	rts
 
 | waits for the next vint, then restarts the hint list
 vblank:	sf VFLAG
@@ -294,13 +328,14 @@ c_show:	move.w (a1)+,R1
 base:	.word 0x8004, 0x8134, 0x8230, 0x832C, 0x8407, 0x857C, 0x8700, 0x8AFF
 	.word 0x8B00, 0x8C81, 0x8D3F, 0x8F02, 0x9001, 0x9100, 0x9200, 0
 
-| scene table: name, commands
+| scene table: name, commands; zero on both ends so stepping past either end is seen
 	.macro SCENE name, label
 	.pushsection .rodata
 n\@:	.asciz "\name"
 	.popsection
 	.long n\@, \label
 	.endm
+	.long 0, 0
 scenelist:
 	SCENE "PLANES", s_planes
 	SCENE "PLANES H32", s_planes32
@@ -327,6 +362,7 @@ scenelist:
 	SCENE "INTERLACE 2", s_im2
 	SCENE "V30", s_v30
 	SCENE "RASTER", s_raster
+scenes_end:
 	.long 0
 
 | content: planes a and b hold pseudo random cells (every tile attribute), the window its own

@@ -53,31 +53,35 @@ fn dumpScreen(init: std.process.Init, s: core.Screen, path: []const u8) !void {
     try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = w.buffered() });
 }
 
-// render rom protocol: 'TMDR' at $ff0000, u16 scene, u32 name ptr, u8 ready, u8 done
-// a scene is hashed on its third ready frame; the first must match it (stable picture)
+// render rom protocol: 'TMDR' at $ff0000, u16 scene, u32 name ptr, u8 ready
+// a scene is hashed on its third ready frame (the first must match it), then right shows the next
 fn scenes(init: std.process.Init, md: *core.Md, args: []const [:0]const u8) !void {
     const ref = if (args.len > 0 and !std.mem.eql(u8, args[0], "-"))
         try std.Io.Dir.cwd().readFileAlloc(init.io, args[0], init.gpa, .limited(1 << 20))
     else
         "";
+    var first: u32 = 0xffff_ffff;
     var last: u32 = 0xffff_ffff;
     var hashes: [3]u64 = undefined;
     var n: usize = 0;
     var fails: usize = 0;
+    const ram = &md.ram;
     for (0..5000) |_| {
+        // right stays held while the hashed scene is shown, the rom steps once per press
+        md.pads[0].right = ram[10] != 0 and std.mem.readInt(u16, ram[4..6], .big) == last;
         md.runFrame();
-        const ram = &md.ram;
         if (!std.mem.eql(u8, ram[0..4], "TMDR")) continue;
-        if (ram[11] != 0) break;
         const scene = std.mem.readInt(u16, ram[4..6], .big);
         if (ram[10] == 0 or scene == last) {
             n = 0;
             continue;
         }
+        if (scene == first) break;
         const s = md.screen(false);
         hashes[n] = sceneHash(s);
         n += 1;
         if (n < 3) continue;
+        if (first == 0xffff_ffff) first = scene;
         last = scene;
         n = 0;
         const name = std.mem.sliceTo(md.rom[std.mem.readInt(u32, ram[6..10], .big)..], 0);
