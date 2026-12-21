@@ -10,7 +10,9 @@
   body { display: grid; place-items: center; }
   canvas { image-rendering: pixelated; display: none; }
   body.on canvas { display: block; }
-  body.on #hint { display: none; }
+  body.on :is(#hint, #play) { display: none; }
+  #play { position: fixed; inset: 0; border: 0; background: #000 center / contain no-repeat; color: #fff; font: inherit; text-decoration: none; outline-offset: -4px; }
+  #play span { background: #000d; border-radius: 6px; padding: .8rem 1.8rem; font-size: 1.3rem; }
   #hint label, button { cursor: pointer; text-decoration: underline; }
   #open-menu { position: fixed; top: .5rem; right: .5rem; background: none; border: 0; color: #888; font-size: 1.4rem; text-decoration: none; }
   #open-menu:hover { color: #fff; }
@@ -27,6 +29,7 @@
 <body>
 <canvas id="screen"></canvas>
 <p id="hint">Drop a ROM or <label>choose one<input type="file" class="rom" hidden></label></p>
+<button id="play" hidden><span>Play</span></button>
 <button id="open-menu" aria-label="Menu">☰</button>
 <dialog id="menu" closedby="any" aria-label="Menu">
   <form method="dialog">
@@ -56,7 +59,9 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('screen'), ctx = canvas.getContext('2d'), menu = $('menu');
 const { instance } = await WebAssembly.instantiateStreaming(fetch('tinymd.wasm'));
 const md = instance.exports, mem = md.memory;
-const cfg = { region: 0, six: 1, borders: 0, fit: 0, volume: 8, ...JSON.parse(localStorage.tinymd || '{}') };
+const cfg = { region: 0, six: 1, borders: 0, fit: +(innerWidth < 640), volume: 8, ...JSON.parse(localStorage.tinymd || '{}') };
+const query = new URLSearchParams(location.search);
+if (query.has('region')) cfg.region = +query.get('region');
 let rom = null, audio = null, sramTimer = 0;
 
 // settings: every select/range maps 1:1 to a cfg key
@@ -85,7 +90,8 @@ const get = (k) => new Promise((ok) => { const r = store('readonly').get(`${rom.
 
 async function open(file) {
   if (!file) return;
-  const bytes = new Uint8Array(await file.arrayBuffer());
+  let bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = new Uint8Array(await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
   if (bytes.length > 16 << 20) return;
   saveSram();
   new Uint8Array(mem.buffer, md.romPtr(), bytes.length).set(bytes);
@@ -93,6 +99,26 @@ async function open(file) {
   document.title = file.name;
   await start();
   menu.close();
+}
+
+// embedded player: ?rom=url&poster=url&region=n, the rom is only fetched after a click
+if (query.has('rom')) {
+  const play = $('play'), label = play.firstChild, url = query.get('rom');
+  play.style.backgroundImage = `url(${JSON.stringify(query.get('poster') ?? '')})`;
+  $('hint').hidden = true;
+  play.hidden = false;
+  play.onclick = async () => {
+    play.disabled = true;
+    label.textContent = 'Loading…';
+    try {
+      const r = await fetch(url);
+      if (!r.ok) throw r;
+      await open(new File([await r.blob()], url));
+    } catch {
+      play.disabled = false;
+      label.textContent = 'Loading failed, try again';
+    }
+  };
 }
 
 async function start() {
@@ -160,6 +186,9 @@ addEventListener('keyup', (e) => {
   if (e.code in keys) held &= ~(1 << keys[e.code]);
 });
 addEventListener('pointerdown', () => audio?.ctx.resume());
+// on touch screens the left and right halves of the picture act as left and right
+canvas.onpointerdown = (e) => { if (e.pointerType === 'touch') held |= e.offsetX * 2 < canvas.clientWidth ? 4 : 8; };
+canvas.onpointerup = canvas.onpointercancel = () => held &= ~12;
 function padBits(p) {
   if (!p) return 0;
   let b = 0;
@@ -209,7 +238,8 @@ function draw() {
   ctx.putImageData(new ImageData(new Uint8ClampedArray(mem.buffer, ptr, stride * h * 4), stride, h), 0, 0, 0, 0, w, h);
 }
 
-let last = 0, acc = 0, comboHeld = false;
+let last = 0, acc = 0, comboHeld = false, visible = true;
+new IntersectionObserver(([e]) => visible = e.isIntersecting).observe(document.body);
 function loop(t) {
   requestAnimationFrame(loop);
   const dt = Math.min(t - last, 100) / 1000;
@@ -217,12 +247,13 @@ function loop(t) {
   const pads = navigator.getGamepads(), p = pads[0], combo = p?.buttons[8]?.pressed && p.buttons[9]?.pressed;
   if (combo && !comboHeld) menu.open ? menu.close() : menu.showModal();
   comboHeld = combo;
-  if (!rom || menu.open) return;
+  if (!audio || menu.open || !visible) return;
   // run on wall time, nudged by up to 0.5% to keep ~50 ms of audio queued
   const target = audio.rate * .05;
   acc += dt * md.frameRate() * (1 + .005 * Math.max(-1, Math.min(1, (target - audio.queued) / target)));
   for (let n = 0; acc >= 1 && n < 4; n++, acc--) {
     md.frame(held | padBits(pads[0]), padBits(pads[1]));
+    if (audio.ctx.state !== 'running') continue;
     const s = new Int16Array(mem.buffer, md.audioPtr(), md.audioLen() * 2), f = new Float32Array(s.length);
     for (let i = 0; i < s.length; i++) f[i] = s[i] / 32768;
     audio.node.port.postMessage(f, [f.buffer]);
