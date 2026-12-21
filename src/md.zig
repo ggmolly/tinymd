@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only AND GPL-3.0-or-later
+// bus timing and refresh adapted from BlastEm (c) 2013-2016 Michael Pavone
 const std = @import("std");
 pub const M68k = @import("m68k.zig").M68k;
 pub const Z80 = @import("z80.zig").Z80;

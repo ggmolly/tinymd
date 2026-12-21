@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: LGPL-2.1-or-later
+// SPDX-License-Identifier: LGPL-2.1-or-later AND GPL-2.0-or-later
 // port of Nuked-OPN2 1.0.12 (c) 2017-2022 Alexey Khokholov (Nuke.YKT), ym2612 discrete mode
-// stage timing follows the gate level core of Nuked-MD instead, test-ym runs both in lockstep
+// stage timing from the gate level core of Nuked-MD (c) 2022-2023 nukeykt, test-ym runs both in lockstep
 const std = @import("std");
 
 const logsin = rom(true);

@@ -1,0 +1,123 @@
+<div align="center">
+
+# tinymd
+
+**A tiny, accurate Mega Drive / Genesis emulator in Zig, for the desktop and the browser.**
+
+</div>
+
+## Features
+
+- **Small**: about 80 KB on Linux with the system's SDL3, 1.3 MB on Windows with SDL3 built in, 53 KB of WebAssembly.
+- **Accurate**: passes public CPU test suites, a gate level YM2612 comparison and its own test ROMs (see [Accuracy](#accuracy)).
+- **Japanese, American and European consoles**, picked from the ROM's header or by hand.
+- **Saves**: battery saves and one save state per game, next to the ROM on desktop and in IndexedDB on the web.
+- **Two players** with 3 or 6-button controllers, on gamepads or the keyboard for player 1.
+
+## Usage
+
+Run `tinymd game.bin` or drop a ROM on the window. In the browser, drop a ROM on the page or pick one, gzipped or not.
+
+| Key | Action |
+|---|---|
+| Arrows | D-pad |
+| Z X C | A B C |
+| A S D | X Y Z |
+| Enter, right Shift | Start, Mode |
+| Esc, or Back + Start on a gamepad | Menu: region, controller, borders, scaling, volume |
+| F5, F8 | Save and load the state |
+| Tab, P, F11 | Fast forward, pause, fullscreen (desktop only) |
+
+## Build
+
+Zig 0.17.1 and SDL3 come from `shell.nix` (with direnv, or `nix-shell`):
+
+```sh
+zig build --release=small                             # zig-out/bin/tinymd
+zig build --release=small -Dtarget=x86_64-windows     # zig-out/bin/tinymd.exe
+zig build web                                         # zig-out/web
+```
+
+Cross-compiling to macOS also needs Apple's SDK: `-Dmacos_sdk=/path/to/MacOSX.sdk`.
+
+## Embedding
+
+Serve `zig-out/web` from any static host and put the player in a page. The ROM is only downloaded after a click on Play:
+
+```html
+<iframe src="/tinymd/?rom=game.bin&poster=title.png" allow="fullscreen; gamepad; autoplay"></iframe>
+```
+
+`rom` and `poster` are URLs, relative to the player. `region` is optional: 1 for Japan, 2 for USA, 3 for Europe. A ROM
+on another domain needs CORS headers.
+
+## Accuracy
+
+| Step | What it checks |
+|---|---|
+| `zig build test-m68k` | the 68000 against [SingleStepTests](https://github.com/SingleStepTests/m68000), down to each bus access |
+| `zig build test-z80` | the Z80 against [SingleStepTests](https://github.com/SingleStepTests/z80), zexdoc and [zexall](https://github.com/agn453/ZEXALL) |
+| `zig build test-ym` | the YM2612, clock by clock, against the gate level core of [Nuked-MD](https://github.com/nukeykt/Nuked-MD) |
+| `zig build rom` | builds the two test ROMs of `test/rom/`, which also run on other emulators |
+
+The first three read their data from `refs/`, which isn't in this repository:
+
+```sh
+git clone https://github.com/SingleStepTests/m68000 refs/tests/m68000
+git clone https://github.com/SingleStepTests/z80 refs/tests/z80
+git clone https://github.com/agn453/ZEXALL refs/tests/zexall
+git clone https://github.com/nukeykt/Nuked-MD refs/emu/Nuked-MD
+```
+
+After `zig build rom`, `headless` runs the test ROMs without a window: 232 hardware tests, then scenes compared with the
+pictures of BlastEm and Genesis Plus GX:
+
+```sh
+zig build headless -- zig-out/tinymd-test.bin 3000
+zig build headless -- zig-out/tinymd-render.bin scenes test/rom/render.ref
+```
+
+## Layout
+
+- `src/md.zig`: the console, its buses, cartridge and controllers.
+- `src/m68k.zig`, `src/z80.zig`, `src/vdp.zig`, `src/ym2612.zig`, `src/psg.zig`: one chip each.
+- `src/main.zig`: the desktop player. `src/web.zig` and `web/index.html`: the web player.
+- `test/`: the test runners and the test ROMs.
+
+## Credits
+
+tinymd exists because other people studied this console for decades and shared what they found.
+
+These files adapt code from other projects:
+
+| File | From | Author | License |
+|---|---|---|---|
+| `src/vdp.zig` | [BlastEm](https://www.retrodev.com/blastem/): slot map, FIFO, DMA, rendering | Michael Pavone | GPL-3.0-or-later |
+| `src/md.zig` | BlastEm: bus timing, memory refresh | Michael Pavone | GPL-3.0-or-later |
+| `src/ym2612.zig` | port of [Nuked-OPN2](https://github.com/nukeykt/Nuked-OPN2) | Alexey Khokholov (Nuke.YKT) | LGPL-2.1-or-later |
+| `src/ym2612.zig` | [Nuked-MD](https://github.com/nukeykt/Nuked-MD): stage timing | Nuke.YKT | GPL-2.0-or-later |
+| `src/m68k.zig` | [MAME](https://github.com/mamedev/mame): BCD arithmetic | Olivier Galibert | BSD-3-Clause |
+| `src/m68k.zig` | exact DIVU and DIVS cycle counts | Jorge Cwik | GPL-2.0-or-later |
+| `src/z80.zig` | [Z80](https://github.com/redcode/Z80): flags of repeated block instructions | Manuel Sainz de Baranda y Goñi | LGPL-3.0-or-later |
+| `test/rom/font.s` | [kbd](https://kbd-project.org/): Latin-1 console font | H. Peter Anvin | GPL-2.0-or-later |
+
+Others gave the measurements and tests it relies on:
+
+- **Nemesis** (Roger Sanders), for his VDP and HV counter measurements on [SpritesMind](https://gendev.spritesmind.net/forum/),
+  and [Exodus](https://github.com/RogerSanders/Exodus), whose hardware tests many cases of the test ROM follow.
+- **jsgroth**, for the time a Z80 access to the 68000's bus takes, measured for [jgenesis](https://github.com/jsgroth/jgenesis).
+- **Jorge Cwik**, for the interrupt timing of [fx68k](https://github.com/ijor/fx68k).
+- **Eke-Eke**, for the controller timing in [Genesis Plus GX](https://github.com/ekeeke/Genesis-Plus-GX).
+- **TmEE**, for the [colour levels](https://gendev.spritesmind.net/forum/viewtopic.php?t=2188) of the VDP.
+- **David Banks**, for the [undocumented flags](https://github.com/hoglet67/Z80Decoder/wiki/Undocumented-Flags) of the Z80.
+- **Charles MacDonald**, [Plutiedev](https://plutiedev.com/), the [Mega Drive Wiki](https://md.railgun.works/),
+  [SMS Power](https://www.smspower.org/), **Bart Trzynadlowski** and the authors of Yacht, for their documentation.
+- **[SingleStepTests](https://github.com/SingleStepTests)** and **Frank D. Cringle**'s ZEXALL, for the CPU tests.
+
+The desktop player uses [SDL3](https://www.libsdl.org/), built for Windows and macOS with
+[Carl Åstholm's package](https://github.com/castholm/SDL).
+
+## License
+
+Released under the [AGPL-3.0](LICENSE). The adapted parts listed above keep their own licenses, in
+[`LICENSES/`](LICENSES). tinymd is an unofficial project, not affiliated with Sega.

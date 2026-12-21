@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only AND BSD-3-Clause AND GPL-2.0-or-later
+// bcd from MAME's m68000 (c) Olivier Galibert, divide timing from Jorge Cwik's routine (c) 2005
 const std = @import("std");
 
 fn sext(v: anytype) u32 {

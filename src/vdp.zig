@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only AND GPL-3.0-or-later
+// adapted from the vdp of BlastEm (c) 2013 Michael Pavone
 const std = @import("std");
 
 pub const max_w = 347;
@@ -10,6 +12,7 @@ const border_l = 13;
 const z80_int_len = 2573;
 // h40 slot lengths during hsync (hcounter 230-246), pixels run at mclk/10 for part of them
 const hsync = [17]u8{ 19, 20, 20, 20, 18, 20, 20, 20, 18, 20, 20, 20, 18, 20, 20, 20, 19 };
+// measured by TmEE (spritesmind t=2188): normal, shadow, highlight
 const level = [3][8]u8{
     .{ 0, 52, 87, 116, 144, 172, 206, 255 },
     .{ 0, 29, 52, 70, 87, 101, 116, 130 },

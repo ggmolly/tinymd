@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only AND LGPL-3.0-or-later
+// block-repeat flags from Z80 (c) 1999-2026 Manuel Sainz de Baranda y Goñi
 // zilog z80 with the undocumented behavior: x/y flags, memptr (wz), q latch, block-repeat flags
 const S: u8 = 0x80;
 const Z: u8 = 0x40;
