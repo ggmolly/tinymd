@@ -501,6 +501,9 @@ pub const Md = struct {
                     md.sub.cpu.reset();
                     md.syncAudio(md.clock);
                     md.ym.reset();
+                } else if (!held and md.sub.reset) {
+                    md.syncAudio(md.clock);
+                    md.ym.release();
                 }
                 md.sub.reset = held;
             },

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-// port of Nuked-OPN2 1.0.9 (c) 2017-2018 Alexey Khokholov (Nuke.YKT), ym2612 discrete mode
+// port of Nuked-OPN2 1.0.12 (c) 2017-2022 Alexey Khokholov (Nuke.YKT), ym2612 discrete mode
+// stage timing follows the gate level core of Nuked-MD instead, test-ym runs both in lockstep
 const std = @import("std");
 
 const logsin = rom(true);
@@ -118,7 +119,7 @@ const Timer = struct {
             t.flag = 0;
         } else t.flag |= t.overflow & t.enable;
         t.overflow = @intCast(time >> bits);
-        t.cnt = time & ((1 << bits) - 1);
+        t.cnt = if (t.load_lock == 1) time & ((1 << bits) - 1) else 0;
         return load;
     }
 };
@@ -168,12 +169,11 @@ pub const Ym2612 = struct {
     eg_sl: [2]u8 = .{ 0, 0 },
     eg_lfo_am: u8 = 0,
     eg_tl: [2]u8 = .{ 0, 0 },
-    eg_read: [2]u32 = .{ 0, 0 },
+    eg_read: u16 = 0,
     eg_read_inc: u1 = 0,
     ch_lock: i16 = 0,
     ch_lock_l: u1 = 0,
     ch_lock_r: u1 = 0,
-    ch_read: i16 = 0,
     test21: u8 = 0,
     test2c: u8 = 0,
     mode_ch3: u8 = 0,
@@ -202,6 +202,17 @@ pub const Ym2612 = struct {
         }
     }
 
+    // the slow counters are held at 0 until the reset line goes up, the envelope one sees it a clock late
+    pub fn release(y: *Ym2612) void {
+        y.lfo_quotient = 0;
+        y.tb_subcnt = 0;
+        y.eg_timer = 0;
+        y.eg_timer_inc = 0;
+        y.eg_quotient = if (y.cycles == 1) 2 else 0;
+        // the line also acts as an address strobe: a write in the next clock has no edge and is lost
+        y.write_a = 3;
+    }
+
     pub fn write(y: *Ym2612, port: u2, v: u8) void {
         y.write_data = @as(u16, port >> 1) << 8 | v;
         if (port & 1 == 1) y.write_d |= 1 else y.write_a |= 1;
@@ -218,8 +229,9 @@ pub const Ym2612 = struct {
     }
 
     fn testData(y: *const Ym2612) u8 {
-        const out: u16 = if (bit(y.test2c, 4) == 1) @as(u16, @bitCast(y.ch_read)) & 0x1ff else @as(u16, @bitCast(y.s[(y.cycles + 18) % 24].fm_out)) & 0x3fff;
-        const t = @as(u16, bit(y.pg_read, 0)) << 15 | @as(u16, bit(y.eg_read[bit(y.test21, 0)], 0)) << 14 | out;
+        const out: u16 = if (bit(y.test2c, 4) == 1) @as(u16, @bitCast(y.ch_lock)) & 0x1ff else @as(u16, @bitCast(y.s[(y.cycles + 18) % 24].fm_out)) & 0x3fff;
+        const eg = if (bit(y.test21, 0) == 1) bit(y.eg_read, 9) else y.eg_read_inc;
+        const t = @as(u16, bit(y.pg_read, 0)) << 15 | @as(u16, eg) << 14 | out;
         return @truncate(if (bit(y.test21, 7) == 1) t else t >> 8);
     }
 
@@ -228,7 +240,7 @@ pub const Ym2612 = struct {
         y.status_time -|= 1;
         y.lfo_inc = bit(y.test21, 1);
         y.pg_read >>= 1;
-        y.eg_read[1] >>= 1;
+        y.eg_read <<= 1;
         y.eg_cycle += 1;
         if (c == 1 and y.eg_quotient == 2) {
             y.eg_shift_lock = if (y.eg_cycle_stop == 1) 0 else y.eg_shift + 1;
@@ -253,28 +265,29 @@ pub const Ym2612 = struct {
             },
             2 => {
                 y.pg_read = y.s[21].pg_phase & 0x3ff;
-                y.eg_read[1] = y.s[0].eg_out;
+                y.eg_read = y.s[0].eg_out;
             },
             23 => y.lfo_inc = 1,
             else => {},
         }
         y.eg_timer &= ~(@as(u16, bit(y.test21, 5)) << @intCast(y.eg_cycle));
-        if ((y.eg_timer >> @intCast(y.eg_cycle)) & y.eg_cycle_stop != 0) {
+        // bits 6 and 7 of reg 2c loop the test pin back into the envelope counter
+        const test_pin = @intFromBool(c == 23 and y.test2c >> 6 == 3);
+        if ((y.eg_timer >> @intCast(y.eg_cycle) | test_pin) & y.eg_cycle_stop != 0) {
             y.eg_shift = y.eg_cycle;
             y.eg_cycle_stop = 0;
         }
 
-        y.doIo();
         const test_inc = bit(y.test21, 2) == 1;
         const load = y.ta.step(10, c == 2, c == 1, test_inc);
         if (c == 2) y.mode_kon_csm = load & y.mode_csm;
         if (c == 1) y.tb_subcnt += 1;
-        _ = y.tb.step(8, c == 2, y.tb_subcnt == 16, test_inc);
-        y.tb_subcnt &= 15;
+        _ = y.tb.step(8, c == 2, c == 2 and y.tb_subcnt == 16, test_inc);
+        if (c == 2) y.tb_subcnt &= 15;
         y.keyOn();
         const out = y.chOutput();
         y.chGenerate();
-        y.fmPrepare();
+        const mod = y.fmPrepare();
         y.fmGenerate();
         y.phaseGenerate();
         y.phaseIncrement();
@@ -299,6 +312,13 @@ pub const Ym2612 = struct {
         y.lfo_cnt &= y.lfo_en;
 
         y.doRegWrite();
+        // the algorithm is read before the register write, the feedback level after it
+        if (c >= 18) {
+            const fb = y.ch[y.channel].fb;
+            y.s[c - 18].fm_mod = if (fb == 0) 0 else @truncate(@as(u32, @bitCast(mod >> @intCast(10 - fb))));
+        }
+        // last, so registers latch a clock after busy goes up
+        y.doIo();
         y.cycles = (c + 1) % 24;
         y.channel = y.cycles % 6;
         return out;
@@ -371,7 +391,10 @@ pub const Ym2612 = struct {
         }
         if (y.write_a_en | y.write_d_en == 1) {
             if (y.write_a_en == 1) y.write_fm_data = 0;
-            if (y.write_fm_address & y.write_d_en == 1) y.write_fm_data = 1;
+            if (y.write_fm_address & y.write_d_en == 1) {
+                y.write_fm_data = 1;
+                y.data = @truncate(y.write_data);
+            }
             if (y.write_a_en == 1) {
                 y.write_fm_address = @intFromBool(y.write_data & 0xf0 != 0);
                 if (y.write_fm_address == 1) y.address = y.write_data;
@@ -379,7 +402,6 @@ pub const Ym2612 = struct {
             if (y.write_d_en == 1 and y.write_data & 0x100 == 0) y.modeWrite(@truncate(y.write_data));
             if (y.write_a_en == 1) y.write_fm_mode_a = y.write_data & 0x1ff;
         }
-        if (y.write_fm_data == 1) y.data = @truncate(y.write_data);
     }
 
     fn modeWrite(y: *Ym2612, d: u8) void {
@@ -432,7 +454,6 @@ pub const Ym2612 = struct {
     fn chOutput(y: *Ym2612) [2]i16 {
         const c = y.cycles;
         const test_dac = bit(y.test2c, 5) == 1;
-        y.ch_read = y.ch_lock;
         if (c & 3 == 0) {
             // slots 0-11 output channels 4-6 (slot order lags the channel order)
             const ch = &y.ch[y.channel + @intFromBool(c < 12)];
@@ -440,6 +461,7 @@ pub const Ym2612 = struct {
             y.ch_lock_l = ch.pan_l;
             y.ch_lock_r = ch.pan_r;
         }
+        if (test_dac) y.ch_lock = y.ch[y.channel].out;
         var out: i16 = if ((c >> 2 == 1 and y.dacen == 1) or test_dac) @as(i9, @bitCast(y.dacdata)) else y.ch_lock;
         // ladder effect: muted slots output the sign, positive values get +1
         var sign = out >> 8;
@@ -447,7 +469,7 @@ pub const Ym2612 = struct {
             out += 1;
             sign += 1;
         }
-        const en = c & 3 == 3 or test_dac;
+        const en = c & 3 == 0 or test_dac;
         return .{
             3 * (if (y.ch_lock_l == 1 and en) out else sign),
             3 * (if (y.ch_lock_r == 1 and en) out else sign),
@@ -465,7 +487,7 @@ pub const Ym2612 = struct {
         ch.acc = @intCast(std.math.clamp(acc + test_dac, -256, 255));
     }
 
-    fn fmPrepare(y: *Ym2612) void {
+    fn fmPrepare(y: *Ym2612) i32 {
         const c = y.cycles;
         const slot = (c + 6) % 24;
         const op = slot / 6;
@@ -481,13 +503,13 @@ pub const Ym2612 = struct {
         if (a[3] >> ch.connect & 1 != 0) mod2 |= prev;
         if (a[4] >> ch.connect & 1 != 0) mod1 |= prev;
         const mod = @as(i32, mod1) + mod2;
-        const m = if (op != 0) mod >> 1 else if (ch.fb == 0) 0 else mod >> @intCast(10 - ch.fb);
-        y.s[slot].fm_mod = @truncate(@as(u32, @bitCast(m)));
+        y.s[slot].fm_mod = @truncate(@as(u32, @bitCast(mod >> 1)));
         if (prev_slot / 6 == 0) {
             ch.op1[1] = ch.op1[0];
             ch.op1[0] = prev;
         }
         if (prev_slot / 6 == 2) ch.op2 = prev;
+        return mod;
     }
 
     fn fmGenerate(y: *Ym2612) void {
@@ -536,7 +558,6 @@ pub const Ym2612 = struct {
         const s = &y.s[(y.cycles + 22) % 24];
         const nkon = s.eg_kon_latch;
         const okon = s.eg_kon;
-        y.eg_read[0] = y.eg_read_inc;
         y.eg_read_inc = @intFromBool(y.eg_inc > 0);
         s.pg_reset = (nkon & ~okon) | s.ssg_pgrst_latch;
         const kon_event = (nkon & ~okon) | (okon & s.ssg_repeat_latch) == 1;
@@ -606,9 +627,10 @@ pub const Ym2612 = struct {
             if (s.eg_kon_latch == 1 and (s.ssg_eg & 7 == 5 or s.ssg_eg & 7 == 3)) s.ssg_hold_up_latch = 1;
             dir &= s.eg_kon;
         }
-        s.ssg_dir = dir;
+        // the output is inverted by the direction of the previous sample
         s.ssg_enable = bit(s.ssg_eg, 3);
-        s.ssg_inv = (dir ^ (bit(s.ssg_eg, 2) & bit(s.ssg_eg, 3))) & s.eg_kon;
+        s.ssg_inv = (s.ssg_dir ^ (bit(s.ssg_eg, 2) & bit(s.ssg_eg, 3))) & s.eg_kon;
+        s.ssg_dir = dir;
     }
 
     fn envelopePrepare(y: *Ym2612) void {

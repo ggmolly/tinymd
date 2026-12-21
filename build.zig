@@ -80,17 +80,19 @@ pub fn build(b: *std.Build) void {
     tool(b, "test-z80", "Run the SingleStepTests Z80 suite and zexall", "test/z80.zig", core(b, target, .ReleaseFast));
     tool(b, "headless", "Run a ROM without a window: headless <rom> [frames] [out.ppm]", "test/headless.zig", core(b, target, .ReleaseFast));
 
-    // ym2612 diff test against the original Nuked-OPN2 c code
-    const opn2 = b.addTranslateC(.{ .root_source_file = b.path("refs/emu/Nuked-OPN2/ym3438.h"), .target = target, .optimize = .ReleaseFast });
+    // ym2612 lockstep test against the gate level core of Nuked-MD
+    const fm = b.addTranslateC(.{ .root_source_file = b.path("refs/emu/Nuked-MD/fm.h"), .target = target, .optimize = .ReleaseFast });
     const ym = b.addExecutable(.{ .name = "test-ym", .root_module = b.createModule(.{
         .root_source_file = b.path("test/ym2612.zig"),
         .target = target,
         .optimize = .ReleaseFast,
         .link_libc = true,
-        .imports = &.{ .{ .name = "md", .module = core(b, target, .ReleaseFast) }, .{ .name = "c", .module = opn2.createModule() } },
+        .imports = &.{ .{ .name = "md", .module = core(b, target, .ReleaseFast) }, .{ .name = "c", .module = fm.createModule() } },
     }) });
-    ym.root_module.addCSourceFile(.{ .file = b.path("refs/emu/Nuked-OPN2/ym3438.c"), .flags = &.{"-O3"} });
-    b.step("test-ym", "Diff the YM2612 against Nuked-OPN2, measure speed").dependOn(&b.addRunArtifact(ym).step);
+    ym.root_module.addCSourceFile(.{ .file = b.path("refs/emu/Nuked-MD/fm.c"), .flags = &.{"-O3"} });
+    const run_ym = b.addRunArtifact(ym);
+    run_ym.addPassthruArgs();
+    b.step("test-ym", "Run the YM2612 in lockstep with Nuked-MD: test-ym [fuzz]").dependOn(&run_ym.step);
 
     // accuracy test rom: assemble, link, then pad and checksum into zig-out/tinymd-test.bin
     const fix = b.addRunArtifact(b.addExecutable(.{ .name = "romfix", .root_module = b.createModule(.{
