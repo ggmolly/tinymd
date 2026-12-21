@@ -18,6 +18,7 @@
 	.equ FILLST, 0xFF1F20
 	.equ PALF, 0xFF1F30		| nonzero on a pal console
 	.equ HINTHV, 0xFF1F32
+	.equ PADL, 0xFF1F34		| pad 1 buttons of the last read on the results screen
 	.equ BUF, 0xFF2000
 	.equ Z80RAM, 0xA00000
 	.equ BUSREQ, 0xA11100
@@ -361,7 +362,7 @@ wlines:
 	.include "cart.s"
 	.even
 
-| results screen: one line per test, pages flip every 3 seconds
+| results screen: one line per test, right/down and left/up flip pages, start or a runs the tests again
 results:
 	bsr vdpreset
 	SETV VRAMW, 0
@@ -381,21 +382,41 @@ results:
 	moveq #31,d7
 4:	move.l (a0)+,(a5)
 	dbf d7,4b
+	move.b #0x40,PADC
+	bsr joy				| buttons still held from before are not presses
 	moveq #0,d5
 page:	bsr draw
 	move.w #0x8144,(a6)
-	move.w #179,d7
 1:	WAITV 0xE0
 2:	cmpi.b #0xE0,(a4)
 	beq.s 2b
-	dbf d7,1b
-	addq.w #1,d5
+	bsr joy
+	move.b d0,d1
+	andi.b #0xC0,d1			| start or a
+	beq.s 3f
+	jmp start
+3:	move.b d0,d1
+	andi.b #0x0A,d1			| right or down
+	bne.s 4f
+	andi.b #0x05,d0			| left or up
+	beq.s 1b
+	subq.w #1,d5
+	bpl.s page
+	moveq #0,d0			| before the first page: the last one
+	move.w RES+4,d0
+	subq.l #1,d0
+	divu #26,d0
+	move.w d0,d5
+	bra.s page
+4:	addq.w #1,d5
 	move.w d5,d0
 	mulu #26,d0
 	cmp.w RES+4,d0
 	bcs.s page
 	moveq #0,d5
 	bra.s page
+
+	.include "joy.s"
 
 | draws page d5: a header and 26 result lines
 draw:	SETV VRAMW, 0xC000

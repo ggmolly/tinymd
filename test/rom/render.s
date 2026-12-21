@@ -173,7 +173,7 @@ hold:	bsr vblank
 	subq.w #1,d7
 	bne.s 1f
 	st READY			| 3 full frames shown
-1:	bsr pad
+1:	bsr joy
 	moveq #8,d6
 	moveq #0x68,d1			| right, c or a: next scene
 	and.b d0,d1
@@ -190,26 +190,7 @@ step:	adda.w d6,a2
 	lea scenes_end-8(pc),a2
 	bra.w show
 
-| d0 = pad 1 buttons pressed since the last call: bits 0-5 up down left right b c, 6 a, 7 start
-pad:	lea 0xA10003,a0
-	move.b #0,(a0)			| th low: a and start in bits 4-5
-	nop
-	nop
-	move.b (a0),d0
-	move.b #0x40,(a0)
-	nop
-	nop
-	move.b (a0),d1
-	lsl.b #2,d0
-	andi.b #0xC0,d0
-	andi.b #0x3F,d1
-	or.b d1,d0
-	not.b d0			| buttons are active low
-	move.b PADL,d1
-	move.b d0,PADL
-	not.b d1
-	and.b d1,d0
-	rts
+	.include "joy.s"
 
 | waits for the next vint, then restarts the hint list
 vblank:	sf VFLAG

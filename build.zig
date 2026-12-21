@@ -97,10 +97,10 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("test/rom/fix.zig"),
         .target = b.graph.host,
     }) }));
-    fix.addFileArg(m68kRom(b, "test", &.{ "font", "cpu", "vdp", "bus", "ym", "pad", "cart" }));
+    fix.addFileArg(m68kRom(b, "test", &.{ "font", "joy", "cpu", "vdp", "bus", "ym", "pad", "cart" }));
     const rom = fix.addOutputFileArg("tinymd-test.bin");
     // rendering test rom: scenes hashed by `headless <rom> scenes test/rom/render.ref`
-    const render = b.addInstallFile(m68kRom(b, "render", &.{"font"}), "tinymd-render.bin");
+    const render = b.addInstallFile(m68kRom(b, "render", &.{ "font", "joy" }), "tinymd-render.bin");
     const rom_step = b.step("rom", "Build the test roms into zig-out/tinymd-test.bin and tinymd-render.bin");
     rom_step.dependOn(&b.addInstallFile(rom, "tinymd-test.bin").step);
     rom_step.dependOn(&render.step);
