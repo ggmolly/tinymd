@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-// port of Nuked-OPN2 1.0.9 (c) 2017-2018 Alexey Khokholov (Nuke.YKT), ym2612 discrete mode, status on any port
+// port of Nuked-OPN2 1.0.9 (c) 2017-2018 Alexey Khokholov (Nuke.YKT), ym2612 discrete mode
 const std = @import("std");
 
 const logsin = rom(true);
@@ -185,6 +185,8 @@ pub const Ym2612 = struct {
     dacdata: u9 = 0,
     reg_a4: u8 = 0,
     reg_ac: u8 = 0,
+    status: u8 = 0,
+    status_time: u32 = 0,
 
     pub fn reset(y: *Ym2612) void {
         y.* = .{};
@@ -205,10 +207,17 @@ pub const Ym2612 = struct {
         if (port & 1 == 1) y.write_d |= 1 else y.write_a |= 1;
     }
 
-    // status, or internal test data when bit 6 of reg 21 is set
-    pub fn read(y: *const Ym2612, port: u2) u8 {
-        _ = port;
-        if (bit(y.test21, 6) == 0) return @as(u8, y.busy) << 7 | @as(u8, y.tb.flag) << 1 | y.ta.flag;
+    // status, or internal test data when bit 6 of reg 21 is set: ports 1-3 repeat the last port 0
+    // read until it decays (nuked ym2612 mode, blastem ym_read_status)
+    pub fn read(y: *Ym2612, port: u2) u8 {
+        if (port == 0) {
+            y.status_time = 300000;
+            y.status = if (bit(y.test21, 6) == 0) @as(u8, y.busy) << 7 | @as(u8, y.tb.flag) << 1 | y.ta.flag else y.testData();
+        }
+        return if (y.status_time != 0) y.status else 0;
+    }
+
+    fn testData(y: *const Ym2612) u8 {
         const out: u16 = if (bit(y.test2c, 4) == 1) @as(u16, @bitCast(y.ch_read)) & 0x1ff else @as(u16, @bitCast(y.s[(y.cycles + 18) % 24].fm_out)) & 0x3fff;
         const t = @as(u16, bit(y.pg_read, 0)) << 15 | @as(u16, bit(y.eg_read[bit(y.test21, 0)], 0)) << 14 | out;
         return @truncate(if (bit(y.test21, 7) == 1) t else t >> 8);
@@ -216,6 +225,7 @@ pub const Ym2612 = struct {
 
     pub fn clock(y: *Ym2612) [2]i16 {
         const c = y.cycles;
+        y.status_time -|= 1;
         y.lfo_inc = bit(y.test21, 1);
         y.pg_read >>= 1;
         y.eg_read[1] >>= 1;

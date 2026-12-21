@@ -1,0 +1,32 @@
+# render.s scene hashes: `headless tinymd-render.bin scenes test/rom/render.ref [eu]`
+# "<hash> <w>x<h> <name>": fnv-1a 64 of the active area with colours replaced by their index
+# in order of first appearance, so any colour table gives the same hash
+# every hash below was produced identically by blastem 1.0 (apng frames) and genesis plus gx
+# (libretro, borders cropped); interlace 2 compared as two woven fields, v30 runs on pal only
+# vscroll column -1 is model dependent: hashes show the early model behaviour (h40: vsram 19 & 39 for
+# both planes, h32: 0; gpgx "verified on pal md2"), model 2 va4+ copies column 0 (plutiedev)
+db6e65a3c298a091 320x224 PLANES
+b8b490a12fa45a43 256x224 PLANES H32
+c35c863146b3c3fb 320x224 HSCROLL FULL
+4b3914eeed33c4fb 320x224 HSCROLL CELL
+20e6664e72d1cd81 320x224 HSCROLL LINE
+5d7e9d3c10feeca0 320x224 HSCROLL 8 LINES
+980370af6a6a0977 320x224 VSCROLL 2CELL
+962e382036c8154d 320x224 VSCROLL COLUMN -1
+b9b601ab3847af7c 256x224 VSCROLL COLUMN -1 H32
+5cb46ce7aa68e6be 320x224 WINDOW LEFT
+1c99c865aaefe756 320x224 WINDOW RIGHT
+1edd67e2922f9174 320x224 WINDOW TOP
+d89eaa50bb3a4b92 320x224 WINDOW BOTTOM
+13f19b8c182a4f51 256x224 WINDOW H32
+c66e52ce2d92e15a 320x224 LEFT COLUMN BLANK
+4915b1301ecd6f8d 320x224 SPRITE PRIORITY
+7311e1b254f4f67f 320x224 SPRITE ORDER
+4ec5e5413c39842f 320x224 SPRITE SIZES
+2e2268ead13141ab 320x224 SPRITE MASK
+1720416db69c190f 320x224 SPRITE LIMITS
+dead4942caad6a97 256x224 SPRITE LIMITS H32
+284c9706e55ac202 320x224 SHADOW HIGHLIGHT
+6e81db4c28c18121 320x448 INTERLACE 2
+9ba0087dc0ffea20 320x240 V30
+9403c600a6f8a4b4 320x224 RASTER

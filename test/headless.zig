@@ -1,4 +1,6 @@
 // usage: headless <rom> [frames] [out.ppm] [jp|us|eu] [every] [start]
+//        headless <render rom> scenes [ref|-] [jp|us|eu] [ppm dir]
+// TINYMD_PAD=6 plugs 6 button pads instead of 3 button ones
 // start holds the start button for 5 frames from that frame
 // with every, also writes <out>.<frame>.ppm each every frames
 // runs a rom without a window, prints a frame hash and the test rom result table if present
@@ -10,11 +12,13 @@ pub fn main(init: std.process.Init) !void {
     if (args.len < 2) return error.Usage;
     const io = init.io;
     const rom = try std.Io.Dir.cwd().readFileAlloc(io, args[1], init.gpa, .limited(32 << 20));
-    const frames = if (args.len > 2) try std.fmt.parseInt(u32, args[2], 10) else 600;
     const region = if (args.len > 4) std.meta.stringToEnum(core.Region, args[4]) orelse .auto else .auto;
 
     const md = try init.gpa.create(core.Md);
     md.init(rom, region);
+    md.six_button = std.mem.eql(u8, init.environ_map.get("TINYMD_PAD") orelse "", "6");
+    if (args.len > 2 and std.mem.eql(u8, args[2], "scenes")) return scenes(init, md, args[3..]);
+    const frames = if (args.len > 2) try std.fmt.parseInt(u32, args[2], 10) else 600;
     const every = if (args.len > 5) try std.fmt.parseInt(u32, args[5], 10) else 0;
     const start = if (args.len > 6) try std.fmt.parseInt(u32, args[6], 10) else 0;
     var samples: usize = 0;
@@ -35,7 +39,10 @@ pub fn main(init: std.process.Init) !void {
 }
 
 fn dump(init: std.process.Init, md: *core.Md, path: []const u8) !void {
-    const s = md.screen(true);
+    try dumpScreen(init, md.screen(true), path);
+}
+
+fn dumpScreen(init: std.process.Init, s: core.Screen, path: []const u8) !void {
     const ppm = try init.gpa.alloc(u8, s.width * s.height * 3 + 32);
     defer init.gpa.free(ppm);
     var w: std.Io.Writer = .fixed(ppm);
@@ -44,6 +51,73 @@ fn dump(init: std.process.Init, md: *core.Md, path: []const u8) !void {
         try w.writeAll(std.mem.asBytes(&p)[0..3]);
     };
     try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = w.buffered() });
+}
+
+// render rom protocol: 'TMDR' at $ff0000, u16 scene, u32 name ptr, u8 ready, u8 done
+// a scene is hashed on its third ready frame; the first must match it (stable picture)
+fn scenes(init: std.process.Init, md: *core.Md, args: []const [:0]const u8) !void {
+    const ref = if (args.len > 0 and !std.mem.eql(u8, args[0], "-"))
+        try std.Io.Dir.cwd().readFileAlloc(init.io, args[0], init.gpa, .limited(1 << 20))
+    else
+        "";
+    var last: u32 = 0xffff_ffff;
+    var hashes: [3]u64 = undefined;
+    var n: usize = 0;
+    var fails: usize = 0;
+    for (0..5000) |_| {
+        md.runFrame();
+        const ram = &md.ram;
+        if (!std.mem.eql(u8, ram[0..4], "TMDR")) continue;
+        if (ram[11] != 0) break;
+        const scene = std.mem.readInt(u16, ram[4..6], .big);
+        if (ram[10] == 0 or scene == last) {
+            n = 0;
+            continue;
+        }
+        const s = md.screen(false);
+        hashes[n] = sceneHash(s);
+        n += 1;
+        if (n < 3) continue;
+        last = scene;
+        n = 0;
+        const name = std.mem.sliceTo(md.rom[std.mem.readInt(u32, ram[6..10], .big)..], 0);
+        var buf: [64]u8 = undefined;
+        const got = try std.fmt.bufPrint(&buf, "{x:0>16} {d}x{d}", .{ hashes[2], s.width, s.height });
+        const want = refLine(ref, name);
+        const status = if (hashes[0] != hashes[2]) "UNSTABLE" else if (want == null) "new" else if (std.mem.eql(u8, want.?, got)) "pass" else "FAIL";
+        if (status[0] < 'a') fails += 1;
+        std.debug.print("{s} {s}  {s:<8} ref {s}\n", .{ got, name, status, want orelse "-" });
+        if (args.len > 2) try dumpScreen(init, s, try std.fmt.allocPrint(init.arena.allocator(), "{s}/{d:0>2}.ppm", .{ args[2], scene }));
+    } else return error.Timeout;
+    std.debug.print("render rom: {d} failed\n", .{fails});
+}
+
+// ref lines: "<hash> <w>x<h> <name>", '#' starts a comment
+fn refLine(ref: []const u8, name: []const u8) ?[]const u8 {
+    var lines = std.mem.tokenizeScalar(u8, ref, '\n');
+    while (lines.next()) |l| {
+        if (l.len < 18 or l[0] == '#') continue;
+        const sp = std.mem.indexOfScalarPos(u8, l, 17, ' ') orelse continue;
+        if (std.mem.eql(u8, l[sp + 1 ..], name)) return l[0..sp];
+    }
+    return null;
+}
+
+// palette independent: colours become indices in order of first appearance, so emulators with
+// different colour tables hash the same picture equal
+fn sceneHash(s: core.Screen) u64 {
+    var seen: [256]u32 = undefined;
+    var n: usize = 0;
+    var hash = std.hash.Fnv1a_64.init();
+    for (0..s.height) |y| for (s.pixels[y * s.stride ..][0..s.width]) |p| {
+        const i = std.mem.indexOfScalar(u32, seen[0..n], p) orelse blk: {
+            seen[n] = p;
+            n += 1;
+            break :blk n - 1;
+        };
+        hash.update(&.{@intCast(i)});
+    };
+    return hash.final();
 }
 
 // test rom protocol: 'TMDT' at $ff0000, u16 count, u16 failures, then 16 byte entries

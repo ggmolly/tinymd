@@ -1,0 +1,290 @@
+# mutants for `zig build mutate`: one deliberate emulator break per line, the listed tests must fail
+# file `find` `replace` [`find` `replace` ...] TEST; TEST   (\n = newline, finds must be unique)
+
+# 68000 timing (cputests)
+m68k.zig `34 + 2 * @as(u32, @popCount(s)))` `36 + 2 * @as(u32, @popCount(s)))` MULU #0; MULU #FFFF
+m68k.zig `@popCount(s)))` `@popCount(s & 0xff)))` MULU #FFFF
+m68k.zig `34 + 2 * @as(u32, @popCount(s ^ (s << 1)))` `36 + 2 * @as(u32, @popCount(s ^ (s << 1)))` MULS #0; MULS #5555
+m68k.zig `@popCount(s ^ (s << 1))` `@popCount(s)` MULS #5555
+m68k.zig `var m: u32 = 38;` `var m: u32 = 40;` DIVU 0/1; DIVU FFFE0000/FFFF
+m68k.zig `m += 2;` `m += 3;` DIVU 0/1
+m68k.zig `if (t & 0x80000000 != 0) {` `if (t & 0x80000000 != 0) {\n                        m += 1;` DIVU FFFE0000/FFFF
+m68k.zig `cycles = 10;` `cycles = 14;` DIVU OVERFLOW
+m68k.zig `if (sn < 0) 7 else 6;` `if (sn < 0) 7 else 8;` DIVS 100000/7; DIVS OVERFLOW
+m68k.zig `if (sn < 0) 7 else 6;` `if (sn < 0) 9 else 6;` DIVS -100000/7
+m68k.zig `m += 55;` `m += 57;` DIVS 100000/7; DIVS -100000/7
+m68k.zig `cpu.ipc +%= 2;\n            cpu.idle(2);` `cpu.ipc +%= 2;\n            cpu.idle(4);` DBF TAKEN; DBF EXPIRED
+m68k.zig `_ = cpu.cycle().read16(target & 0xffffff);` `` DBF EXPIRED
+m68k.zig `if (cpu.cond(cc)) {\n                        cpu.idle(2);` `if (cpu.cond(cc)) {\n                        cpu.idle(4);` BRA.S
+m68k.zig `cpu.idle(4);\n                    if (op & 0xff == 0) _ = try cpu.fetch();` `cpu.idle(6);\n                    if (op & 0xff == 0) _ = try cpu.fetch();` BNE.S NOT TAKEN; BNE.W NOT TAKEN
+m68k.zig `if (op & 0xff == 0) _ = try cpu.fetch();` `` BNE.W NOT TAKEN
+m68k.zig `if (t) cpu.idle(2);` `` ST D0
+m68k.zig `if (t) cpu.idle(2);` `cpu.idle(2);` SF D0
+m68k.zig `_ = try cpu.rd(u16, addr);` `` MOVEM.L (A0),8R
+m68k.zig `cpu.a[reg] = addr;\n            } else {` `cpu.a[reg] = addr;\n                cpu.idle(4);\n            } else {` MOVEM.L 8R,-(A0)
+m68k.zig `cpu.idle(@as(u32, if (W == u32) 4 else 2) + 2 * @as(u32, cnt));` `cpu.idle(@as(u32, if (W == u32) 6 else 2) + 2 * @as(u32, cnt));` LSL.L #8
+m68k.zig `cpu.idle(@as(u32, if (W == u32) 4 else 2) + 2 * @as(u32, cnt));` `cpu.idle(@as(u32, if (W == u32) 4 else 2) + 2 * @as(u32, cnt & 31));` ASL.L D1=63
+m68k.zig `fn trap(cpu: *Cpu, vec: u8, ret: u32) Fault!void {\n            cpu.idle(4);` `fn trap(cpu: *Cpu, vec: u8, ret: u32) Fault!void {\n            cpu.idle(8);` TRAP+RTE
+m68k.zig `defer cpu.a[reg] +%= incr(W, reg);` `cpu.idle(2);\n                    defer cpu.a[reg] +%= incr(W, reg);` MOVE.L (A0)+,(A1)+
+m68k.zig `cpu.idle(2);\n            cpu.a[ry] -%= incr(u8, ry);` `cpu.idle(4);\n            cpu.a[ry] -%= incr(u8, ry);` ABCD -(A0),-(A1)
+m68k.zig `cpu.ipc +%= 4;` `cpu.ipc +%= 4;\n                        cpu.idle(2);` MOVE.W ABS.L,D0
+m68k.zig `try cpu.prefetch();\n            cpu.idle(2);\n        }` `try cpu.prefetch();\n            cpu.idle(4);\n        }` EXG D0,D1
+m68k.zig `.cmp, .neg, .negx, .not, .clr => 2,` `.cmp, .neg, .negx, .not => 2,` CLR.L D0
+md.zig `const refresh_interval = 128 * m68k_cycle;` `const refresh_interval = 64 * m68k_cycle;` REFRESH PER 10000
+md.zig `md.refresh / refresh_interval * 2 * m68k_cycle` `md.refresh / refresh_interval * 3 * m68k_cycle` REFRESH PER 10000
+md.zig `pub const tas_writeback = false;` `pub const tas_writeback = true;` TAS WRITE LOST
+m68k.zig `@as(u16, if (write) 0 else 0x10)` `@as(u16, if (write) 0 else 0)` ADDRERR READ SSW
+m68k.zig `@as(u16, if (write) 0 else 0x10)` `@as(u16, if (write) 0x10 else 0x10)` ADDRERR WRITE SSW
+m68k.zig `@as(u16, if (prog) 2 else 1)` `@as(u16, if (prog) 2 else 9)` ADDRERR READ SSW; ADDRERR WRITE SSW
+m68k.zig `try cpu.wr(u16, sp +% 4, @truncate(cpu.fault_addr), false);` `try cpu.wr(u16, sp +% 4, @truncate(cpu.fault_addr ^ 1), false);` ADDRERR ADDRESS
+m68k.zig `try cpu.wr(u16, sp +% 6, cpu.ird, false);` `try cpu.wr(u16, sp +% 6, cpu.ird ^ 1, false);` ADDRERR IR
+
+# vdp counters, flags, interrupts
+vdp.zig `if (h40 and h == 182) return 229;` `if (h40 and h == 181) return 229;` H40 H JUMP B6>E4
+vdp.zig `if (!h40 and h == 147) return 233;` `if (!h40 and h == 146) return 233;` H32 H JUMP 93>E9
+vdp.zig `if (v.hslot == @as(u8, if (wide) 165 else 133)) v.advanceLine();` `if (v.hslot == @as(u8, if (wide) 166 else 133)) v.advanceLine();` H40 V INC AT H
+vdp.zig `if (v.hslot == @as(u8, if (wide) 165 else 133)) v.advanceLine();` `if (v.hslot == @as(u8, if (wide) 165 else 134)) v.advanceLine();` H32 V INC AT H
+vdp.zig `v.hslot > 0xb2 or v.hslot < 6` `v.hslot > 0xb4 or v.hslot < 6` HBLANK SET (+84MCLK)
+vdp.zig `v.hslot > 0xb2 or v.hslot < 6` `v.hslot > 0xb2 or v.hslot < 8` HBLANK CLR (+84MCLK)
+vdp.zig `.{ 0x103, 0x1ca } else .{ 0xeb, 0x1e5 }` `.{ 0x104, 0x1cb } else .{ 0xec, 0x1e6 }` V28 V JUMP
+vdp.zig `.{ 0x103, 0x1ca } else .{ 0xeb, 0x1e5 }` `.{ 0x104, 0x1ca } else .{ 0xec, 0x1e5 }` LINES PER FRAME
+vdp.zig `if (v.vcounter == v.activeLines()) {` `if (v.vcounter == v.activeLines() + 1) {` VINT AT V=E0
+vdp.zig `v.vint = true;\n                v.vint_at` `v.vint = v.regs[1] & 0x20 != 0;\n                v.vint_at` F FLAG IN VBLANK; F FLAG STICKY
+vdp.zig `v.collide = false;\n        return s;` `v.collide = false;\n        v.vint = false;\n        return s;` F FLAG STICKY
+vdp.zig `if (v.state == .inactive or v.regs[1] & 0x40 == 0) s |= 8;` `if (v.state == .inactive) s |= 8;` VBLANK DISPLAY OFF
+vdp.zig `if (v.state == .inactive or v.regs[1] & 0x40 == 0) s |= 8;` `if (v.state == .inactive or v.regs[1] & 0x40 == 0 or v.vcounter >= 0x40) s |= 8;` VBLANK ACTIVE
+vdp.zig `.active => if (v.vcounter == v.activeLines()) .inactive` `.active => if (v.vcounter == v.activeLines() + 1) .inactive` VBLANK AT V=E0
+vdp.zig `.inactive => if (v.vcounter == 0x1ff) .preparing` `.inactive => if (v.vcounter == 0) .preparing` VBLANK AT V=FF
+vdp.zig `const was_inactive = v.state == .inactive;` `const was_inactive = v.state != .active;` HINTS R10=0
+vdp.zig `} else if (v.hint_counter != 0) {` `} else if (v.hint_counter > 1) {` HINTS R10=1
+vdp.zig `v.regs[r] = if (r == 7)` `if (r == 10) v.hint_counter = value;\n        v.regs[r] = if (r == 7)` HINT R10 NO RELOAD
+vdp.zig `if (was_inactive) {\n            v.hint_counter = v.regs[10];` `if (was_inactive) {\n            v.hint_counter = v.regs[10] +% 1;` HINT 8TH LINE R10=19
+vdp.zig `if (h == 0) {\n                v.vint = true;` `if (h == 2) {\n                v.vint = true;` VINT HANDLER H40 X56; VINT HANDLER H32 X56
+md.zig `md.clock += (9 + (11 - md.clock / m68k_cycle % 10) % 10) * m68k_cycle;` `md.clock += (21 + (11 - md.clock / m68k_cycle % 10) % 10) * m68k_cycle;` HINT HANDLER H40 X56; VINT HANDLER H40 X56; HINT HANDLER H32 X56; VINT HANDLER H32 X56
+m68k.zig `cpu.bus.iack(l);\n                cpu.idle(4);` `cpu.bus.iack(l);\n                cpu.idle(16);` HINT HANDLER H40 X56; VINT HANDLER H40 X56; HINT HANDLER H32 X56; VINT HANDLER H32 X56
+
+# vdp fifo, dma and access slots
+vdp.zig `if (v.fifo_n == 0) s |= 0x200;` `if (v.fifo_n == 0) s |= 0x300;` FIFO EMPTY IDLE
+vdp.zig `if (v.fifo_n == 4) s |= 0x100;` `if (v.fifo_n == 5) s |= 0x100;` FIFO FULL 5 WRITES
+vdp.zig `t[m][s + 1] = if (k % 4 == 3) .refresh else .ext;` `t[m][s + 1] = if (k % 2 == 1) .refresh else .ext;` DMA VRAM H40 ACTIVE; DMA VRAM H32 ACTIVE; FILL H40 ACTIVE; FIFO VRAM H32 ACTIVE; FIFO VRAM H40 ACTIVE; VRAM READ H40 ACTIVE; DMA ACT 38W LINES; DMA ACT 47W LINES
+vdp.zig `250, 26, 59, 90, 122, 154 => true,` `250, 26, 59, 90, 122, 154, 170, 180 => true,` DMA VRAM H40 BLANK; DMA CRAM H40 BLANK; FILL H40 BLANK
+vdp.zig `243, 19, 51, 83, 115 => true,` `243, 19, 51, 83, 115, 130, 140 => true,` DMA VRAM H32 BLANK
+vdp.zig `3 => v.cramWrite(e.address, if (e.partial) next else e.value),` `3 => if (!e.partial) {\n                    e.partial = true;\n                    return;\n                } else v.cramWrite(e.address, e.value),` DMA CRAM H40 BLANK
+vdp.zig `if (v.dma and mode == 0x80 and v.fifo_n == 0) {` `if (v.dma and mode == 0x80 and v.fifo_n == 0 and v.hslot & 8 == 0) {` FILL H40 BLANK; FILL H40 ACTIVE
+vdp.zig `} else if (v.dma and mode == 0xc0) {` `} else if (v.dma and mode == 0xc0 and v.hslot & 1 == 0) {` COPY H40 BLANK
+vdp.zig `if (v.cd & 0x20 != 0) s |= 2;` `if (v.cd & 0x20 != 0) s |= 0;` DMA BUSY IN FILL
+vdp.zig `@truncate(if (e.partial) e.value >> 8 else e.value)` `@truncate(e.value)` FILL BYTE ORDER; FILL ODD INC 2 END
+vdp.zig `e.partial = true;\n            v.advanceDma();` `e.partial = true;\n            e.address ^= 1;\n            v.advanceDma();` FILL BYTE ORDER; FILL ODD INC 2 END
+vdp.zig `v.vramByte(v.address ^ 1, @truncate(v.prefetch));` `v.vramByte(v.address, @truncate(v.prefetch));` COPY 9000>8000 9B; COPY 9000>8001 9B
+vdp.zig `v.prefetch = v.vram[(@as(u16, v.regs[22]) << 8 | v.regs[21]) ^ 1];` `v.prefetch = v.vram[@as(u16, v.regs[22]) << 8 | v.regs[21]];` COPY 9000>8000 9B; COPY 9000>8001 9B
+vdp.zig `.cycle = clock.* + 2 * v.slotMclk(),\n            .address = v.address,` `.cycle = clock.* + 2 * v.slotMclk(),\n            .address = v.address & 0x1fffe,` VRAM ODD WRITE SWAP; FILL ODD INC 2 START
+md.zig `0xc0...0xdf => md.vdpWrite(a, @as(u16, v) * 0x0101, clock),` `0xc0...0xdf => md.vdpWrite(a, @as(u16, v), clock),` VDP BYTE WRITE DUP
+vdp.zig `(next & 0xf111)` `(next & 0)` CRAM READ UNUSED BITS
+vdp.zig `(next & 0xf800)` `(next & 0)` VSRAM READ UNUSED BITS
+vdp.zig `v.pending = false;\n        v.ovf = false;` `v.ovf = false;` PENDING CLR BY STATUS
+vdp.zig `if (!v.pending) {` `if (!v.pending or value & 0xc000 == 0x8000) {` PENDING 2ND WORD
+vdp.zig `v.ovf = true;\n                    break;` `break;` SPRITE OVERFLOW
+vdp.zig `if (hit != 0) v.collide = true;` `if (hit == 0xff) v.collide = true;` SPRITE COLLISION
+vdp.zig `0 => if (v.read_half) {` `0 => if (v.read_half and v.hslot & 8 == 0) {` VRAM READ H40 ACTIVE
+vdp.zig `if (v.fifo_n != 0 and v.fifo[v.fifo_r].cycle <= v.cycles) {` `if (v.fifo_n != 0 and v.fifo[v.fifo_r].cycle <= v.cycles and v.cd & 1 != 0) {` READ WAITS FOR FIFO
+vdp.zig `const wide_vram = v.regs[1] & 0x84 == 0x84;` `const wide_vram = false;` 128K BIT ON 64K VRAM
+vdp.zig `v.vram[m ^ 1] = @truncate(e.value);` `v.vram[m] = @truncate(e.value);` 128K BIT ON 64K VRAM
+vdp.zig `if (v.regs[21] == 0) v.regs[22] +%= 1;` `if (v.regs[21] == 0) {\n            v.regs[22] +%= 1;\n            if (v.regs[22] == 0) v.regs[23] +%= 1;\n        }` DMA SOURCE WRAP 128K
+vdp.zig `v.regs[19]) -% 1;` `v.regs[19]) -| 1;` FILL LENGTH 0 = 64K
+
+# z80 bus, open bus, version
+md.zig `@intFromBool(!md.zBusOwned())` `@intFromBool(!md.zBusOwned() and md.sub.busreq)` Z80 BUSACK RUNNING; OPEN BUS A11100 RUN; BUSACK AT RELEASE
+md.zig `return md.sub.busreq and !md.sub.reset;` `return md.sub.busreq;` BUSACK IN RESET; Z80 RAM IN RESET+REQ
+md.zig `0x1100 => md.sub.busreq = v & 1 != 0,` `0x1100 => {\n                md.sub.busreq = v & 1 != 0;\n                md.sub.clock = md.clock + 400;\n            },` `return md.sub.busreq and !md.sub.reset;` `return md.sub.busreq and !md.sub.reset and md.sub.clock <= md.clock;` BUSACK 3 NOPS AFTER REQ
+md.zig `0, 1 => md.sub.ram[a & 0x1fff],\n            2 => md.ymRead(md.clock` `0, 1 => md.sub.ram[(a & 0x1fff) ^ 1],\n            2 => md.ymRead(md.clock` Z80 RAM BYTE
+md.zig `0xa0 => md.zWrite(a, @truncate(v >> 8)),` `0xa0 => md.zWrite(a, @truncate(v)),` Z80 RAM WORD WRITE
+md.zig `0xa0 => if (md.zRead(a)) |v| @as(u16, v) * 0x0101 else md.floating(),` `0xa0 => if (md.zRead(a)) |v| @as(u16, v) << 8 else md.floating(),` Z80 RAM WORD READ
+md.zig `0xa0 => if (md.zRead(a)) |v| @as(u16, v) * 0x0101 else md.floating(),` `0xa0 => if (md.zRead(a)) |v| @as(u16, v) * 0x0101 else 0xffff,` OPEN BUS Z80 NO BUSREQ
+md.zig `if (!md.zBusOwned()) return;` `if (!md.sub.reset and !md.zBusOwned()) return;` Z80 RAM IN RESET+REQ; Z80 RAM IN RESET NO REQ
+md.zig `@as(u8, if (r == .jp) 0x20 else 0xa0)` `@as(u8, if (r == .jp) 0x00 else 0x80)` VERSION NO EXPANSION
+md.zig `const b = md.sub.bank | (a & 0x7fff);` `const b = md.sub.bank | (a & 0x7ffe);` Z80 BANK ROM READ
+vdp.zig `const z80_int_len = 2573;` `const z80_int_len = 1500;` Z80 INTS 10 FRAMES
+md.zig `else => md.floating(),\n        };\n    }\n\n    // unmapped` `else => 0xffff,\n        };\n    }\n\n    // unmapped` OPEN BUS 400000
+md.zig `else\n                @as(u16, md.ctrlRead(a)) << 8,` `else\n                @as(u16, md.ctrlRead(a)) * 0x0101,` OPEN BUS A11200; OPEN BUS A11100 RUN; OPEN BUS A11100 REQ
+md.zig `if (port >= 0x10) return md.open_bus;` `if (port >= 0x10) return md.floating();` OPEN BUS C00018
+md.zig `md.clock += (9 + @as(u64, @intFromBool(md.bank_waits < 7))) * m68k_cycle;` `md.clock += (7 + @as(u64, @intFromBool(md.bank_waits < 7))) * m68k_cycle;` Z80 BANK 68K STALL X10
+
+# ym2612
+ym2612.zig `@as(u8, y.busy) << 7` `@as(u8, y.busy) << 6` YM BUSY AFTER WRITE
+ym2612.zig `y.write_busy_cnt >> 5 == 0` `y.write_busy_cnt >> 4 == 0` YM BUSY CYCLES; YM BUSY CYCLES PART 2; Z80 YM BUSY POLLS
+ym2612.zig `y.ta.step(10, c == 2, c == 1, test_inc)` `y.ta.step(10, c == 2, c == 1 or c == 13, test_inc)` YM TIMER A 4 TICKS; YM TIMER A 10 TICKS; YM TIMER A 100 TICKS; YM TIMER A 256 TICKS
+ym2612.zig `if (c == 1) y.tb_subcnt += 1;` `if (c == 1) y.tb_subcnt += 2;` YM TIMER B 1 TICK; YM TIMER B 4 TICKS; YM TIMER B 10 TICKS
+
+ym2612.zig `} else t.flag |= t.overflow & t.enable;` `} else t.flag ^= t.overflow & t.enable;` YM TA FLAG STICKY
+ym2612.zig `t.reset = 0;\n            t.flag = 0;` `t.reset = 0;` YM TA RESET CLEARS
+ym2612.zig `} else t.flag |= t.overflow & t.enable;` `} else t.flag |= t.overflow;` YM TA NO FLAG DISABLED
+ym2612.zig `if ((tick and t.load_lock == 1) or test_inc)` `if (tick or test_inc)` YM TA STOPPED LOAD=0; YM TB STOPPED LOAD=0
+ym2612.zig `load |= ~t.load_lock & t.load;` `load |= 0;` YM TA LOAD RESTARTS
+ym2612.zig `    status: u8 = 0,` `    status: u8 = 0,\n    prev: u8 = 0,` `y.status_time = 300000;` `y.status_time = 300000;\n            y.prev = y.status;` `return if (y.status_time != 0) y.status else 0;` `return if (port == 2) y.prev else if (y.status_time != 0) y.status else 0;` YM A04002 AFTER A04000
+
+# control pads (headless has a 3-button pad)
+md.zig `return (p.th | 0x3f) & ~@as(u8, @truncate(low));` `return (p.th | 0x1f) & ~@as(u8, @truncate(low));` PAD TH=1 ?1CBRLDU
+md.zig `else => if (step & 1 != 0) b & 0x3f else (b & 0x03) | (b >> 2 & 0x30) | 0x0c,` `else => if (step & 1 != 0) b & 0x3f else (b & 0x03) | (b >> 2 & 0x30),` PAD 1ST/3RD TH LOW ID; PAD 3RD HIGH/4TH LOW; PAD 5TH TH LOW 3BTN
+6btn md.zig `if (now -% p.th_time > 80_000) p.count = 0;` `if (now -% p.th_time > 8_000) p.count = 0;` 6BTN KEPT AFTER 0.35MS
+6btn md.zig `if (now -% p.th_time > 80_000) p.count = 0;` `if (now -% p.th_time > 800_000) p.count = 0;` PAD 1ST/3RD TH LOW ID
+md.zig `} else if (p.th == 0) p.th_ready = now + 172;` `}` PAD TH INPUT LAG
+md.zig `const th = if (ctrl & 0x40 != 0) data & 0x40 else 0x40;` `const th = if (ctrl & 0x40 != 0) data & 0x40 else 0;` PAD TH INPUT PULLUP
+md.zig `else => md.io[r],` `else => md.io[r] & 0xbf,` PAD CTRL READBACK
+md.zig `const mask = 0x80 | md.io[r + 3];` `const mask = md.io[r + 3];` PAD DATA OUT READBACK
+md.zig `const pins = if (r == 3) 0x7f else` `const pins = if (r >= 2) 0x7f else` PAD2 TH=0 WITH PAD
+
+# 68000 exceptions
+m68k.zig `cpu.idle(if (v > bound or v -% bound > 0) 8 else 10);` `cpu.idle(if (v > bound or v -% bound > 0) 8 else 12);` CHK TRAP+RTE
+m68k.zig `cpu.idle(6);\n                return cpu.prefetch();` `cpu.idle(8);\n                return cpu.prefetch();` CHK NO TRAP
+m68k.zig `cpu.idle(8);\n                return cpu.exception(5` `cpu.idle(12);\n                return cpu.exception(5` DIV BY 0+RTE
+m68k.zig `if (cpu.sr & V != 0) return cpu.exception(7, cpu.pc -% 4, null);` `if (cpu.sr & V != 0) return cpu.trap(7, cpu.pc -% 4);` TRAPV+RTE
+m68k.zig `0x36 => { // trapv\n                    try cpu.prefetch();` `0x36 => { // trapv\n                    try cpu.prefetch();\n                    cpu.idle(2);` TRAPV NO TRAP
+m68k.zig `fn illegal(cpu: *Cpu, vec: u8) Fault!void {\n            cpu.trace = false;` `fn illegal(cpu: *Cpu, vec: u8) Fault!void {\n            cpu.trace = false;\n            cpu.idle(4);` ILLEGAL+SKIP+RTE
+
+# vdp sprites, hv counter, interlace, dma registers, control port
+vdp.zig `const per_line: u8 = if (v.h40()) 20 else 16;` `const per_line: u8 = if (v.h40()) 19 else 16;` SPRITE 20 NO OVERFLOW
+vdp.zig `const per_line: u8 = if (v.h40()) 20 else 16;` `const per_line: u8 = if (v.h40()) 20 else 17;` SPRITE H32 OVERFLOW
+vdp.zig `const per_line: u8 = if (v.h40()) 20 else 16;` `const per_line: u8 = if (v.h40()) 20 else 15;` SPRITE H32 16 NO OVF
+vdp.zig `if (idx == 0) break;` `` SPRITE LINK 0 ENDS
+vdp.zig `const total: u8 = if (v.h40()) 80 else 64;` `const total: u8 = if (v.h40()) 79 else 64;` SPRITE 80 IN FRAME OVF
+vdp.zig `const total: u8 = if (v.h40()) 80 else 64;` `const total: u8 = if (v.h40()) 80 else 65;` SPRITE 64 FRAME LIMIT
+vdp.zig `const y = (@as(u16, v.sat[c]) << 8 | v.sat[c + 1]) & ymask;\n            if (y <= line` `const y = v.vw(v.satBase() +% @as(u16, idx) * 8) & ymask;\n            if (y <= line` `idx = v.sat[c + 3] & 0x7f;` `idx = v.vram[v.satBase() +% @as(u16, idx) * 8 + 3] & 0x7f;` SPRITE CACHE ON MOVE
+vdp.zig `v.ovf = false;\n        v.collide = false;` `v.ovf = false;` COLLISION CLR ON READ
+vdp.zig `if (dst.* & 15 == 0) dst.* = p | pp else hit |= p;` `if (dst.* & 15 == 0) dst.* = p | pp else hit |= 1;` COLLISION TRANSPARENT
+vdp.zig `8...14 => if (v.regs[0] & 2 != 0) v.hv_latch else v.hv(clock.*),` `8...14 => v.hv(clock.*),` HV LATCH FROZEN
+vdp.zig `if (v.interlace() and !v.field) s |= 0x10;` `if (v.interlace()) s |= 0x10;` ODD FLAG TOGGLES IM1
+vdp.zig `if (v.interlace() and !v.field) s |= 0x10;` `if (!v.field) s |= 0x10;` ODD FLAG NO INTERLACE
+vdp.zig `l = if (v.dbl()) l << 1 else l & 0x1fe;` `l = if (v.dbl()) l << 1 else l;` IM1 V AFTER 42
+vdp.zig `if (l & 0x100 != 0) l |= 1;` `` IM2 V AFTER FE
+vdp.zig `return if (v.regs[1] & 8 != 0) 240 else 224;` `return if (v.regs[1] & 8 != 0) 239 else 224;` V30 VBLANK AT V
+vdp.zig `if (len == 0) {\n            v.dma = false;` `if (len == 0) {\n            v.regs[20] = 1;\n            v.dma = false;` DMA LENGTH REGS END 0
+vdp.zig `if (len == 0) {\n            v.dma = false;` `if (len == 0) {\n            v.regs[21] -%= 1;\n            v.dma = false;` DMA SOURCE REGS ADVANCE
+vdp.zig `const keep: u6 = if (v.regs[1] & 0x10 != 0) 3 else 0x23;` `const keep: u6 = 3;` FILL CMD DMA DISABLED
+vdp.zig `v.fifo_n += 1;\n        v.address +%= v.regs[15];` `v.fifo_n += 1;\n        v.address +%= @max(v.regs[15], 2);` AUTO INCREMENT 0
+vdp.zig `v.cd = (v.cd & 0x3c) | @as(u6, @truncate(value >> 14));\n            if (value & 0xc000 == 0x8000) return` `if (value & 0xc000 != 0x8000) v.cd = (v.cd & 0x3c) | @as(u6, @truncate(value >> 14));\n            if (value & 0xc000 == 0x8000) return` REG WRITE CLEARS CODE
+vdp.zig `return v.regWrite(@truncate(value >> 8),` `return v.regWrite(@truncate(value >> 8 ^ (value >> 9 & 0x10)),` REG WRITE BIT 13 MASKED
+vdp.zig `0xc => v.prefetch = v.vram[a ^ 1] | (next & 0xff00),` `0xc => v.prefetch = v.vram[a] | (next & 0xff00),` VRAM 8 BIT READ CD 0C
+
+# cartridge: ssf2 mapper and sram
+md.zig `md.banks[(a & 0xf) >> 1] = v & 0x3f;` `md.banks[(a & 0xf) >> 1] = v & 0x07;` SSF2 BANK 1 PAGE 8; SSF2 BANK 7 PAGE 9
+md.zig `const off = @as(u32, md.banks[a >> 19]) << 19` `const off = @as(u32, md.banks[a >> 19 & 6]) << 19` SSF2 BANKS 1-7 IDENTITY
+md.zig `0x30f3, 0x30f5, 0x30f7, 0x30f9, 0x30fb, 0x30fd, 0x30ff => if (md.ssf2) {` `0x30f3, 0x30f5, 0x30f7, 0x30f9, 0x30fb, 0x30fd, 0x30ff => if (md.ssf2 and v != 0) {` SSF2 BANK 1 PAGE 0
+md.zig `md.banks[(a & 0xf) >> 1] = v & 0x3f;` `@memset(md.banks[(a & 0xf) >> 1 ..], v & 0x3f);` SSF2 BANKS 2-6 KEPT
+md.zig `md.sram_on = v & 1 != 0 or md.rom.len <= md.sram_start;` `md.sram_on = true;` SRAM OFF SHOWS ROM
+md.zig `md.sram[a & 0xffff] = v;` `md.sram[a & 0xfffe] = v;` SRAM ODD BYTES RW
+md.zig `md.sram_on = v & 1 != 0 or md.rom.len <= md.sram_start;` `md.sram_on = v & 1 != 0 or md.rom.len <= md.sram_start;\n                if (!md.sram_on) @memset(&md.sram, 0);` SRAM OFF KEEPS DATA
+m68k.zig `                            m -= 1;` `` DIVU 100000/7
+6btn md.zig `if (now -% p.th_time > 80_000) p.count = 0;` `if (now -% p.th_time > 200_000) p.count = 0;` 6BTN RESET AFTER 2.5MS
+md.zig `0x1100 => md.sub.busreq = v & 1 != 0,` `0x1100 => {\n                md.sub.busreq = v & 1 != 0;\n                md.sub.clock = md.clock + 1000;\n            },` `return md.sub.busreq and !md.sub.reset;` `return md.sub.busreq and !md.sub.reset and md.sub.clock <= md.clock;` Z80 BUSACK GRANTED; BUSACK 3 NOPS AFTER REQ
+
+# 68000 prefetch queue
+m68k.zig `cpu.cycle().write16(addr & 0xffffff, v);` `cpu.cycle().write16(addr & 0xffffff, v);\n                    if (addr & 0xffffff == (cpu.pc -% 2) & 0xffffff) cpu.irc = v;` PREFETCH SMC QUEUED
+m68k.zig `cpu.cycle().write16(addr & 0xffffff, v);` `if (addr & 0xffffff != cpu.pc & 0xffffff) cpu.cycle().write16(addr & 0xffffff, v);` PREFETCH SMC AFTER
+
+# vdp status, sprites limits, v30, fills
+vdp.zig `v.pending = false;\n        v.ovf = false;` `v.pending = false;` OVERFLOW CLR ON READ
+vdp.zig `if (v.state == .inactive or v.regs[1] & 0x40 == 0) s |= 8;` `if (v.state == .inactive or v.regs[1] & 0x40 == 0) s |= 12;` BLANK FLAGS DISP OFF
+vdp.zig `var cells: u8 = if (wide) 40 else 32;` `var cells: u8 = if (wide) 41 else 32;` SPRITE DOT LIMIT CUT; scene:SPRITE LIMITS
+vdp.zig `var cells: u8 = if (wide) 40 else 32;` `var cells: u8 = if (wide) 39 else 32;` SPRITE DOTS UNDER LIMIT; scene:SPRITE LIMITS
+vdp.zig `var cells: u8 = if (wide) 40 else 32;` `var cells: u8 = if (wide) 40 else 33;` scene:SPRITE LIMITS H32
+vdp.zig `(if (v.pal) .{ 0x10b, 0x1d2 } else .{ 0x200, 0 })` `(if (v.pal) .{ 0x10b, 0x1d3 } else .{ 0x106, 0x1d0 })` V30 V JUMP; V30 LINES PER FRAME
+vdp.zig `3 => v.cramWrite(e.address, if (e.partial) next else e.value),` `3 => v.cramWrite(e.address, e.value),` FILL CRAM INC 2 START; FILL CRAM INC 2 END
+vdp.zig `if (i < 40) v.vsram[i] = (if (e.partial) next else e.value) & 0x7ff;` `if (i < 40) v.vsram[i] = e.value & 0x7ff;` FILL VSRAM INC 2 START; FILL VSRAM INC 2 END
+vdp.zig `if (v.fifo_n == 0 and v.cd & 0x20 != 0 and mode == 0x80) v.dma = true;` `if (v.fifo_n == 0 and v.cd & 0x20 != 0 and mode == 0x80 and v.regs[1] & 0x10 != 0) v.dma = true;` FILL AFTER R1 DMA OFF
+vdp.zig `if (v.cd & 0x20 != 0) s |= 2;` `if (v.dma) s |= 2;` DMA FLAG AT FILL CMD
+vdp.zig `if (v.fifo_n == 0) s |= 0x200;` `if (v.fifo_n == 0 and !v.dma) s |= 0x200;` FIFO EMPTY IN FILL
+
+# z80 bus seen from the 68000, version and port c
+md.zig `return if (a & 0xff00 == 0x1100) (open & 0xfe) | @intFromBool(!md.zBusOwned()) else open;` `return if (a & 0xff00 == 0x1100) (open & 0xfe) | 1 else open;` Z80 BUSACK GRANTED
+md.zig `0, 1 => md.sub.ram[a & 0x1fff],\n            2 => md.ymRead` `0 => md.sub.ram[a & 0x1fff],\n            1 => 0xff,\n            2 => md.ymRead` Z80 RAM MIRROR 68K
+md.zig `else => 0xff,\n        };\n    }\n\n    fn zWrite` `else => if (a & 0x1000 == 0) 0 else 0xff,\n        };\n    }\n\n    fn zWrite` Z80 6000 READ 68K
+md.zig `else => 0xff,\n        };\n    }\n\n    fn zWrite` `else => if (a & 0x1000 != 0) 0 else 0xff,\n        };\n    }\n\n    fn zWrite` Z80 7000 READ 68K
+md.zig `md.clock += m68k_cycle;\n        if (!md.zBusOwned()) return null;` `if (!md.zBusOwned()) return null;` Z80 RAM 68K WAIT
+md.zig `const pins = if (r == 3) 0x7f else` `const pins = if (r == 3) 0x3f else` IO C INPUTS READ 1
+md.zig `const mask = 0x80 | md.io[r + 3];` `const mask = @as(u8, if (r == 3) 0 else 0x80) | md.io[r + 3];` IO C BIT7 LATCH
+md.zig `return (md.io[r] & mask) | (pins & ~mask);` `return if (r == 3) pins else (md.io[r] & mask) | (pins & ~mask);` IO C OUTPUT READBACK
+md.zig `else => md.io[r],` `else => if (r == 6) 0 else md.io[r],` IO C CTRL READBACK
+md.zig `7, 0xa, 0xd => md.io[r] = v,` `7, 0xa => md.io[r] = v,` IO C TXDATA READBACK
+md.zig `else => md.io[r],` `else => if (r == 0xe) 0xff else md.io[r],` IO C RXDATA ZERO
+md.zig `9, 0xc, 0xf => md.io[r] = v & 0xf8,` `9, 0xc, 0xf => md.io[r] = v & 0x38,` IO C SCTRL READBACK
+
+# z80 interrupts and reset state
+vdp.zig `const z80_int_len = 2573;` `const z80_int_len = 1500;` Z80 INT PULSE T52; Z80 EI DURING INT
+vdp.zig `const z80_int_len = 2573;` `const z80_int_len = 3000;` Z80 INT PULSE T62
+vdp.zig `at >= v.vint_at and at - v.vint_at < z80_int_len;` `at >= v.vint_at;` Z80 EI AFTER INT
+z80.zig `if (p) c.r[F] &= ~@as(u8, P);\n            c.halted = false;` `if (p) c.r[F] &= ~@as(u8, P);` Z80 HALT WAKES
+z80.zig `c.pc = if (c.im == 2)` `c.pc = if (c.im == 0) 0 else if (c.im == 2)` Z80 IM0 RST38
+z80.zig `.sp = 0xffff };` `.sp = 0xffff, .iff1 = true };` Z80 NO INT AFTER RESET
+z80.zig `.sp = 0xffff };` `.sp = 0 };` Z80 SP AFTER RESET
+z80.zig `c.* = .{ .r = @splat(0xff),` `c.* = .{ .r = @splat(0),` Z80 AF AFTER RESET
+z80.zig `.sp = 0xffff };` `.sp = 0xffff, .rfsh = 1 };` Z80 I R AFTER RESET
+
+# z80 side of the bus: bank register, unused areas, timing
+md.zig `return if (b >> 16 == 0xa0) null else b;` `return if (b >> 16 == 0xa1) null else b;` Z80 BANK VERSION REG; Z80 BANK 10 WRITES; Z80 BANK SET BY 68K
+md.zig `s.bank = (s.bank >> 1 | @as(u32, v & 1) << 23) & 0xff8000;` `s.bank = (s.bank >> 1 | @as(u32, v & 1) << 23) & 0xffc000;` Z80 BANK 10 WRITES
+md.zig `3 => if (a & 0xffe0 == 0x7f00) byteOf(md.vdpRead(a, md.stall()), a) else 0xff,` `3 => if (a & 0xffe0 == 0x7f00) byteOf(md.vdpRead(a, md.stall()), a) else 0,` Z80 6000 READ Z80
+md.zig `0, 1 => s.ram[a & 0x1fff],` `0 => s.ram[a & 0x1fff],\n            1 => 0xff,` Z80 RAM MIRROR Z80
+md.zig `3 => if (a & 0x1f00 == 0) md.sub.store(0x6000, v),` `3 => {},` Z80 BANK SET BY 68K
+md.zig `if (!md.zBusOwned()) return;\n        switch` `switch` Z80 RAM WRITE NO BUSREQ
+md.zig `md.sub.reset = held;` `md.sub.reset = held;\n                if (!held) md.sub.busreq = false;` BUSACK AFTER RESET OFF
+md.zig `md.syncAudio(md.clock);\n                    md.ym.reset();` `md.syncAudio(md.clock);` YM RESET BY Z80 RESET
+md.zig `defer s.clock += 4 * z80_cycle;` `defer s.clock += 5 * z80_cycle;` Z80 LOOP T X10
+md.zig `defer s.clock += 3 * z80_cycle;` `defer s.clock += 4 * z80_cycle;` Z80 RAM READ T X10
+md.zig `2 => md.ymRead(s.clock, a),` `2 => blk: {\n                s.clock += 2 * z80_cycle;\n                break :blk md.ymRead(s.clock, a);\n            },` Z80 YM READ T X10
+md.zig `md.sub.clock += 3 * z80_cycle;` `md.sub.clock += 1 * z80_cycle;` Z80 BANK READ T X10; Z80 VDP HV READ T X10; Z80 PSG WRITE T X10
+md.zig `3 => if (a & 0xffe0 == 0x7f00) byteOf(md.vdpRead(a, md.stall()), a) else 0xff,` `3 => if (a & 0xffe0 == 0x7f00) blk: {\n                s.clock += 2 * z80_cycle;\n                break :blk byteOf(md.vdpRead(a, md.stall()), a);\n            } else 0xff,` Z80 VDP HV READ T X10
+md.zig `} else if (a & 0xffe0 == 0x7f00) md.vdpWrite(a, @as(u16, v) * 0x0101, md.stall()),` `} else if (a & 0xffe0 == 0x7f00) {\n                s.clock += 2 * z80_cycle;\n                md.vdpWrite(a, @as(u16, v) * 0x0101, md.stall());\n            },` Z80 PSG WRITE T X10
+
+# ym2612 busy and status ports
+ym2612.zig `or y.write_d_en == 1);` `or y.write_d_en == 1 or y.write_a_en == 1);` YM NO BUSY AFTER ADDR
+ym2612.zig `if (port & 1 == 1) y.write_d |= 1 else y.write_a |= 1;` `if (port == 1) y.write_d |= 1 else if (port == 0) y.write_a |= 1;` YM BUSY AFTER PART 2
+ym2612.zig `return if (y.status_time != 0) y.status else 0;` `return if (y.status_time != 0 and port == 0) y.status else 0;` YM A04001-3 LAST STATUS
+
+# cartridge sram protect
+md.zig `if (md.sram_wp or !md.sramMapped(a) or a > 0x3fffff) return;` `if (!md.sramMapped(a) or a > 0x3fffff) return;` SRAM WRITE PROTECT
+
+# render rom scenes (`scene:NAME` targets match test/rom/render.ref)
+vdp.zig `if (a & 15 != 0 and a & 0x40 >= px & 0x40) px = a;` `if (a & 15 != 0) px = a;` scene:PLANES; scene:PLANES H32
+vdp.zig `const hmask = [4]u16{ 0x1f, 0x3f, 0x1f, 0x7f };` `const hmask = [4]u16{ 0x1f, 0x1f, 0x1f, 0x7f };` scene:PLANES; scene:HSCROLL FULL
+vdp.zig `v.hs = .{ v.vw(a), v.vw(a +% 2) };` `v.hs = .{ v.vw(a), v.vw(a) };` scene:HSCROLL FULL
+vdp.zig `if (v.regs[11] & 2 != 0) mask |= 0xf8;` `if (v.regs[11] & 2 != 0) mask |= 0xf0;` scene:HSCROLL CELL
+vdp.zig `if (v.regs[11] & 1 != 0) mask |= 7;` `if (v.regs[11] & 1 != 0) mask |= 3;` scene:HSCROLL LINE
+vdp.zig `if (v.regs[11] & 1 != 0) mask |= 7;` `if (v.regs[11] & 3 == 3) mask |= 7;` scene:HSCROLL 8 LINES
+vdp.zig `v.vlatch[b] = v.vsram[col - 2 + b];` `v.vlatch[b] = v.vsram[col + b];` scene:VSCROLL 2CELL
+vdp.zig `v.vlatch[0] &= v.vlatch[1];` `` scene:VSCROLL COLUMN -1
+vdp.zig `v.vlatch = .{ 0, 0 };` `v.vlatch = v.vsram[0..2].*;` scene:VSCROLL COLUMN -1 H32
+vdp.zig `if (wh & 0x80 == 0 and rc != 0) rc += 2;` `if (wh & 0x80 == 0 and rc != 0) rc += 0;` scene:WINDOW LEFT
+vdp.zig `else if (v.window_edge) v.tmp_a[v.off_a +% ((k -% fa) & 15)] else` `else` scene:WINDOW LEFT
+vdp.zig `const lc: u16 = if (wh & 0x80 != 0) @as(u16, wh & 0x1f) * 2 + 2 else 0;` `const lc: u16 = if (wh & 0x80 != 0) @as(u16, wh & 0x1f) * 2 else 0;` scene:WINDOW RIGHT
+vdp.zig `const bot: u16 = if (wv & 0x80 != 0) (if (d) 481 else 241) else wl;` `const bot: u16 = if (wv & 0x80 != 0) (if (d) 481 else 241) else wl + 1;` scene:WINDOW TOP
+vdp.zig `const top: u16 = if (wv & 0x80 != 0) wl else 0;` `const top: u16 = if (wv & 0x80 != 0) wl + 1 else 0;` scene:WINDOW BOTTOM
+vdp.zig `const lo = ((line >> sh) * @as(u16, if (wide) 128 else 64)) & 0xfff;` `const lo = ((line >> sh) * @as(u16, 128)) & 0xfff;` scene:WINDOW H32
+vdp.zig `const masked = x == 0 and v.regs[0] & 0x20 != 0;` `const masked = x == 8 and v.regs[0] & 0x20 != 0;` scene:LEFT COLUMN BLANK
+vdp.zig `if (s & 15 != 0 and s & 0x40 >= px & 0x40) px = s;\n            return` `if (s & 15 != 0) px = s;\n            return` scene:SPRITE PRIORITY
+vdp.zig `if (dst.* & 15 == 0) dst.* = p | pp else hit |= p;` `if (dst.* & 15 == 0 or p != 0) dst.* = p | pp else hit |= p;` scene:SPRITE ORDER
+vdp.zig `const width = (e[1] >> 2 & 3) + 1;` `const width = (e[1] >> 2 & 1) + 1;` scene:SPRITE SIZES
+vdp.zig `var can_mask = v.dot_ovf;` `var can_mask = false;` scene:SPRITE MASK
+vdp.zig `can_mask = true;\n                if (masked) continue;` `can_mask = false;\n                if (masked) continue;` scene:SPRITE MASK
+vdp.zig `masked = masked or can_mask;` `masked = true;` scene:SPRITE MASK
+vdp.zig `const per_line: u8 = if (v.h40()) 20 else 16;` `const per_line: u8 = if (v.h40()) 21 else 16;` scene:SPRITE LIMITS
+vdp.zig `const per_line: u8 = if (v.h40()) 20 else 16;` `const per_line: u8 = if (v.h40()) 20 else 17;` scene:SPRITE LIMITS H32
+vdp.zig `const total: u8 = if (v.h40()) 80 else 64;` `const total: u8 = if (v.h40()) 80 else 63;` SPRITE 64 IN FRAME OVF
+vdp.zig `if (s & 0x3f == 0x3e) {\n                in += 0x40;` `if (s & 0x3f == 0x3e) {\n                in = 0x80;` scene:SHADOW HIGHLIGHT
+vdp.zig `in = if (s & 15 == 14) 0x40 else in | (s & 0x40);` `in = in | (s & 0x40);` scene:SHADOW HIGHLIGHT
+vdp.zig `} else if (s & 0x3f == 0x3f) {\n                in = 0;` `} else if (s & 0x3f == 0x3f) {\n                in = 0x40;` scene:SHADOW HIGHLIGHT
+vdp.zig `return if (v.dbl()) v.vcounter * 2 + @intFromBool(v.field) else v.vcounter;` `return if (v.dbl()) v.vcounter * 2 else v.vcounter;` scene:INTERLACE 2
+vdp.zig `return if (v.regs[1] & 8 != 0) 240 else 224;` `return if (v.regs[1] & 8 != 0) 232 else 224;` scene:V30
+vdp.zig `const show = v.show and v.regs[1] & 0x40 != 0;` `const show = v.show;` scene:RASTER
+md.zig `0 => md.version,` `0 => md.version ^ @as(u8, if (md.vdp.frame > 10) 0x40 else 0),` VERSION PAL BIT
+md.zig `const refresh_interval = 128 * m68k_cycle;` `const refresh_interval = 130 * m68k_cycle;` REFRESH PER 10000
+
+# vdp slot tables, dma lines, interrupt handler latency
+vdp.zig `t[1][232] = .ext;` `` DMA VRAM H40 ACTIVE; FIFO VRAM H40 ACTIVE; VRAM READ H40 ACTIVE; FILL H40 ACTIVE
+vdp.zig `t[0][145] = .ext;` `` DMA VRAM H32 ACTIVE; FIFO VRAM H32 ACTIVE
+vdp.zig `t[m][e + 1] = .ext;` `` DMA VRAM H40 ACTIVE; FIFO VRAM H40 ACTIVE; VRAM READ H40 ACTIVE; FILL H40 ACTIVE; DMA VRAM H32 ACTIVE; FIFO VRAM H32 ACTIVE
+vdp.zig `t[1][232] = .ext;` `` `t[m][e + 1] = .ext;` `` DMA ACT 38W LINES; DMA ACT 47W LINES
+vdp.zig `250, 26, 59, 90, 122, 154 => true,` `250, 26, 59, 90, 122, 154, 100, 110, 170, 180 => true,` DMA VRAM H40 BLANK; DMA CRAM H40 BLANK; FILL H40 BLANK; COPY H40 BLANK
+vdp.zig `while (v.dma) v.slot(bus);` `while (v.dma or v.fifo_n != 0) v.slot(bus);` DMA ACT 38W LINES; DMA ACT 47W LINES
+m68k.zig `cpu.bus.iack(l);\n                cpu.idle(4);` `cpu.bus.iack(l);\n                cpu.idle(8);` HINT HANDLER H40 X56; VINT HANDLER H40 X56; HINT HANDLER H32 X56; VINT HANDLER H32 X56
+m68k.zig `cpu.bus.iack(l);\n                cpu.idle(4);` `cpu.bus.iack(l);\n                cpu.idle(0);` HINT HANDLER H40 X56; VINT HANDLER H40 X56; HINT HANDLER H32 X56; VINT HANDLER H32 X56
+vdp.zig `if (h == 0) {\n                v.vint = true;` `if (h == 1) {\n                v.vint = true;` VINT HANDLER H40 X56; VINT HANDLER H32 X56

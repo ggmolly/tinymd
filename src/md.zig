@@ -96,7 +96,7 @@ const Sub = struct {
         return switch (a >> 13) {
             0, 1 => s.ram[a & 0x1fff],
             2 => md.ymRead(s.clock, a),
-            3 => if (a & 0xffe0 == 0x7f00) byteOf(md.vdpRead(a, &s.clock), a) else 0xff,
+            3 => if (a & 0xffe0 == 0x7f00) byteOf(md.vdpRead(a, md.stall()), a) else 0xff,
             else => if (md.bankAddr(a)) |b| md.load8(b, &s.clock) else 0xff,
         };
     }
@@ -108,7 +108,7 @@ const Sub = struct {
             2 => md.ymWrite(s.clock, a, v),
             3 => if (a < 0x6100) {
                 s.bank = (s.bank >> 1 | @as(u32, v & 1) << 23) & 0xff8000;
-            } else if (a & 0xffe0 == 0x7f00) md.vdpWrite(a, @as(u16, v) * 0x0101, &s.clock),
+            } else if (a & 0xffe0 == 0x7f00) md.vdpWrite(a, @as(u16, v) * 0x0101, md.stall()),
             else => if (md.bankAddr(a)) |b| md.store8(b, v, &s.clock),
         }
     }
@@ -167,6 +167,7 @@ pub const Md = struct {
     sram_start: u32 = 0,
     sram_end: u32 = 0,
     sram_on: bool = false,
+    sram_wp: bool = false,
     sram_dirty: bool = false,
 
     audio_clock: u64 = 0,
@@ -411,7 +412,7 @@ pub const Md = struct {
     }
 
     fn cartWrite(md: *Md, a: u32, v: u8) void {
-        if (!md.sramMapped(a) or a > 0x3fffff) return;
+        if (md.sram_wp or !md.sramMapped(a) or a > 0x3fffff) return;
         md.sram[a & 0xffff] = v;
         md.sram_dirty = true;
     }
@@ -442,12 +443,18 @@ pub const Md = struct {
         }
     }
 
-    // z80 accesses to the 68000 bus stall the z80 3 cycles and the 68000 9.7 on average (jgenesis
-    // hardware measurement), an access to its own area locks up
-    fn bankAddr(md: *Md, a: u16) ?u32 {
+    // z80 accesses to the 68000 bus (bank and vdp/psg) stall the z80 3 cycles and the 68000 9.7 on
+    // average (jgenesis hardware measurement)
+    fn stall(md: *Md) *u64 {
         md.sub.clock += 3 * z80_cycle;
         md.bank_waits = (md.bank_waits + 1) % 10;
         md.clock += (9 + @as(u64, @intFromBool(md.bank_waits < 7))) * m68k_cycle;
+        return &md.sub.clock;
+    }
+
+    // an access to its own area locks up
+    fn bankAddr(md: *Md, a: u16) ?u32 {
+        _ = md.stall();
         const b = md.sub.bank | (a & 0x7fff);
         return if (b >> 16 == 0xa0) null else b;
     }
@@ -474,6 +481,7 @@ pub const Md = struct {
                 if (p < 2) md.pad[p].write(md.io[p + 1], md.io[p + 4], md.six_button, now);
             },
             7, 0xa, 0xd => md.io[r] = v,
+            // s-ctrl: bps1 bps0 sin sout rint are r/w, rerr rrdy tful are status (sega manual, blastem)
             9, 0xc, 0xf => md.io[r] = v & 0xf8,
             else => {},
         }
@@ -496,7 +504,10 @@ pub const Md = struct {
                 }
                 md.sub.reset = held;
             },
-            0x30f1 => md.sram_on = v & 1 != 0 or md.rom.len <= md.sram_start,
+            0x30f1 => {
+                md.sram_on = v & 1 != 0 or md.rom.len <= md.sram_start;
+                md.sram_wp = v & 2 != 0; // ssf2.txt, blastem writes only when (reg & 3) == 1
+            },
             0x30f3, 0x30f5, 0x30f7, 0x30f9, 0x30fb, 0x30fd, 0x30ff => if (md.ssf2) {
                 md.banks[(a & 0xf) >> 1] = v & 0x3f;
             },

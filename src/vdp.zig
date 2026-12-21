@@ -319,8 +319,9 @@ pub const Vdp = struct {
 
     fn advanceLine(v: *Vdp) void {
         const was_inactive = v.state == .inactive;
+        // ntsc v30 never jumps: a 512 line frame that rolls on a tv (nemesis hv-counter-progression)
         const j: [2]u16 = if (v.regs[1] & 8 != 0)
-            (if (v.pal) .{ 0x10b, 0x1d2 } else .{ 0x100, 0x1fa })
+            (if (v.pal) .{ 0x10b, 0x1d2 } else .{ 0x200, 0 })
         else
             (if (v.pal) .{ 0x103, 0x1ca } else .{ 0xeb, 0x1e5 });
         v.vcounter += 1;

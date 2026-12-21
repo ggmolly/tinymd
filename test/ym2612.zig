@@ -8,7 +8,7 @@ const segment_cycles = 1 << 21;
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
-    c.OPN2_SetChipType(c.ym3438_mode_ym2612 | c.ym3438_mode_readmode);
+    c.OPN2_SetChipType(c.ym3438_mode_ym2612);
     var prng = std.Random.DefaultPrng.init(0x2612);
     const r = prng.random();
     var ref: c.ym3438_t = undefined;

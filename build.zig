@@ -93,25 +93,44 @@ pub fn build(b: *std.Build) void {
     b.step("test-ym", "Diff the YM2612 against Nuked-OPN2, measure speed").dependOn(&b.addRunArtifact(ym).step);
 
     // accuracy test rom: assemble, link, then pad and checksum into zig-out/tinymd-test.bin
-    const as = b.addSystemCommand(&.{ "m68k-unknown-linux-gnu-as", "-m68000", "--register-prefix-optional" });
-    as.addPrefixedDirectoryArg("-I", b.path("test/rom"));
-    as.addFileArg(b.path("test/rom/test.s"));
-    as.addFileInput(b.path("test/rom/font.s"));
-    const obj = as.addPrefixedOutputFileArg("-o", "test.o");
-    const ld = b.addSystemCommand(&.{"m68k-unknown-linux-gnu-ld"});
-    ld.addPrefixedFileArg("-T", b.path("test/rom/link.ld"));
-    ld.addFileArg(obj);
-    const elf = ld.addPrefixedOutputFileArg("-o", "test.elf");
-    const objcopy = b.addSystemCommand(&.{ "m68k-unknown-linux-gnu-objcopy", "-O", "binary" });
-    objcopy.addFileArg(elf);
-    const raw = objcopy.addOutputFileArg("test.raw");
     const fix = b.addRunArtifact(b.addExecutable(.{ .name = "romfix", .root_module = b.createModule(.{
         .root_source_file = b.path("test/rom/fix.zig"),
         .target = b.graph.host,
     }) }));
-    fix.addFileArg(raw);
+    fix.addFileArg(m68kRom(b, "test", &.{ "font", "cpu", "vdp", "bus", "ym", "pad", "cart" }));
     const rom = fix.addOutputFileArg("tinymd-test.bin");
-    b.step("rom", "Build the accuracy test rom into zig-out/tinymd-test.bin").dependOn(&b.addInstallFile(rom, "tinymd-test.bin").step);
+    // rendering test rom: scenes hashed by `headless <rom> scenes test/rom/render.ref`
+    const render = b.addInstallFile(m68kRom(b, "render", &.{"font"}), "tinymd-render.bin");
+    const rom_step = b.step("rom", "Build the test roms into zig-out/tinymd-test.bin and tinymd-render.bin");
+    rom_step.dependOn(&b.addInstallFile(rom, "tinymd-test.bin").step);
+    rom_step.dependOn(&render.step);
+
+    // mutation testing of the test roms: every mutant in test/mutants.txt must make its targets fail
+    const mutate = b.addRunArtifact(b.addExecutable(.{ .name = "mutate", .root_module = b.createModule(.{ .root_source_file = b.path("test/mutate.zig"), .target = b.graph.host, .optimize = .ReleaseFast }) }));
+    mutate.addArg(b.graph.zig_exe);
+    mutate.addFileArg(b.path("test/mutants.txt"));
+    mutate.addFileArg(rom);
+    mutate.addFileArg(render.source);
+    mutate.addPassthruArgs();
+    mutate.setCwd(b.path("."));
+    mutate.has_side_effects = true;
+    b.step("mutate", "Mutation test the test roms: mutate [jp|us|eu] [only]").dependOn(&mutate.step);
+}
+
+// assembles test/rom/<name>.s (including test/rom/<inc>.s) into a raw 68000 binary
+fn m68kRom(b: *std.Build, name: []const u8, inc: []const []const u8) std.Build.LazyPath {
+    const as = b.addSystemCommand(&.{ "m68k-unknown-linux-gnu-as", "-m68000", "--register-prefix-optional" });
+    as.addPrefixedDirectoryArg("-I", b.path("test/rom"));
+    as.addFileArg(b.path(b.fmt("test/rom/{s}.s", .{name})));
+    for (inc) |f| as.addFileInput(b.path(b.fmt("test/rom/{s}.s", .{f})));
+    const obj = as.addPrefixedOutputFileArg("-o", b.fmt("{s}.o", .{name}));
+    const ld = b.addSystemCommand(&.{"m68k-unknown-linux-gnu-ld"});
+    ld.addPrefixedFileArg("-T", b.path("test/rom/link.ld"));
+    ld.addFileArg(obj);
+    const elf = ld.addPrefixedOutputFileArg("-o", b.fmt("{s}.elf", .{name}));
+    const objcopy = b.addSystemCommand(&.{ "m68k-unknown-linux-gnu-objcopy", "-O", "binary" });
+    objcopy.addFileArg(elf);
+    return objcopy.addOutputFileArg(b.fmt("{s}.raw", .{name}));
 }
 
 // sdl parts tinymd never touches: d3d11/metal + software renderers stay, gl/vulkan/gpu stacks go
