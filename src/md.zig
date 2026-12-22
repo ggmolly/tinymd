@@ -142,7 +142,25 @@ const Sub = struct {
     }
 };
 
+// name, place and size of every field, it changes when old save states no longer fit
+fn layoutOf(comptime T: type) []const u8 {
+    @setEvalBranchQuota(1_000_000);
+    var s: []const u8 = std.fmt.comptimePrint("{d}", .{@sizeOf(T)});
+    switch (@typeInfo(T)) {
+        .array => |a| s = s ++ layoutOf(a.child),
+        .@"enum" => |e| for (e.field_names) |f| {
+            s = s ++ f;
+        },
+        .@"struct" => |t| for (t.field_names) |f| {
+            s = s ++ std.fmt.comptimePrint("{s}{d}", .{ f, @offsetOf(T, f) }) ++ layoutOf(@FieldType(T, f));
+        },
+        else => {},
+    }
+    return s;
+}
+
 pub const Md = struct {
+    layout: u64 = 0,
     cpu: M68k(Md) = .{},
     sub: Sub = .{},
     vdp: Vdp = .{},
@@ -185,6 +203,7 @@ pub const Md = struct {
     pub fn init(md: *Md, rom: []const u8, region: Region) void {
         // defaults stay zero so this compiles to a memset, the rest of power-on state is set here
         md.* = .{ .rom = rom };
+        md.layout = comptime std.hash.Fnv1a_64.hash(layoutOf(Md));
         for (&md.pad) |*p| p.th = 0x40;
         for (&md.banks, 0..) |*b, i| b.* = @intCast(i);
         for ([_]u4{ 7, 0xa, 0xd }) |r| md.io[r] = 0xff;
@@ -248,6 +267,7 @@ pub const Md = struct {
 
     pub fn loadState(md: *Md, state: []const u8) bool {
         if (state.len != @sizeOf(Md)) return false;
+        if (!std.mem.eql(u8, state[@offsetOf(Md, "layout")..][0..8], std.mem.asBytes(&md.layout))) return false;
         const rom = md.rom;
         @memcpy(std.mem.asBytes(md), state);
         md.rom = rom;
