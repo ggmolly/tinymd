@@ -249,9 +249,9 @@ pub const Vdp = struct {
         return if (v.pal) .{ 38, 32 } else .{ 11, 8 };
     }
 
-    fn satBase(v: *const Vdp) u16 {
-        const a = @as(u16, v.regs[5]) << 9;
-        return if (v.h40()) a & 0xfc00 else a;
+    fn satBase(v: *const Vdp) u17 {
+        const a = @as(u17, v.regs[5]) << 9 & @as(u17, if (v.regs[1] & 0x80 != 0) 0x1ffff else 0xffff);
+        return if (v.h40()) a & 0x1fc00 else a;
     }
 
     fn vw(v: *const Vdp, a: u16) u16 {
@@ -362,7 +362,8 @@ pub const Vdp = struct {
         const w: u16 = if (wide) 347 else 283;
         const p = @as(u16, h -% 6) * 2;
         const show = v.show and v.regs[1] & 0x40 != 0;
-        const bg = v.regs[7] & 0x3f;
+        // a layer forced by the debug register hides the backdrop, borders included
+        const bg = if (v.dbg & 6 != 0) 0 else v.regs[7] & 0x3f;
         inline for (0..2) |i| if (p + i < w) {
             const c: u8 = if (show) v.comp[p + i] else 0;
             v.fb[v.out + p + i] = v.colors[if (c & 0x3f != 0) c else c & 0xc0 | bg];
@@ -395,6 +396,10 @@ pub const Vdp = struct {
 
     fn vramByte(v: *Vdp, a: u17, b: u8) void {
         v.vram[@as(u16, @truncate(a))] = b;
+        v.satByte(a, b);
+    }
+
+    fn satByte(v: *Vdp, a: u17, b: u8) void {
         const off = a -% v.satBase();
         if (a & 4 == 0 and off < 640) v.sat[(off & 3) | (off >> 1 & 0x1fc)] = b;
     }
@@ -444,9 +449,12 @@ pub const Vdp = struct {
             const wide_vram = v.regs[1] & 0x84 == 0x84;
             switch (e.cd & 0xf) {
                 1 => if (wide_vram) {
-                    const a: u16 = @truncate(e.address);
-                    const m = (a & 0x3fc) | (a >> 1 & 0xfc01) | @as(u16, @truncate(e.address >> 9 & 2));
+                    const a = e.address;
+                    const m: u16 = @truncate((a & 0x3fc) | (a >> 1 & 0xfc01) | (a >> 9 & 2));
                     v.vram[m ^ 1] = @truncate(e.value);
+                    // the sprite cache still sees the full word at the address before the remap
+                    v.satByte(a, @truncate(e.value >> 8));
+                    v.satByte(a ^ 1, @truncate(e.value));
                 } else {
                     v.vramByte(e.address ^ 1, @truncate(if (e.partial) e.value >> 8 else e.value));
                     if (!e.partial) {
@@ -787,7 +795,7 @@ pub const Vdp = struct {
         var hit: u8 = 0;
         draw: for (v.spr[0..v.nspr]) |e| {
             const idx = if (wide) e[0] else e[0] & 63;
-            const att = v.satBase() +% @as(u16, idx) * 8 + 4;
+            const att = @as(u16, @truncate(v.satBase())) +% @as(u16, idx) * 8 + 4;
             const tile = v.vw(att);
             const x = v.vw(att +% 2) & 0x1ff;
             const width = (e[1] >> 2 & 3) + 1;
