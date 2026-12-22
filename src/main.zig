@@ -112,16 +112,17 @@ fn audioSpec(rate: f64) c.SDL_AudioSpec {
     return .{ .format = c.SDL_AUDIO_S16, .channels = 2, .freq = @intFromFloat(@round(rate)) };
 }
 
-fn load(path: []const u8) void {
-    if (path.len >= rom_path.len) return;
-    const z = printZ(&rom_path, "{s}", .{path}) catch return;
+fn load(path: [:0]const u8) void {
+    if (path.len > rom_path.len) return;
     var size: usize = 0;
-    const data = c.SDL_LoadFile(z, &size) orelse return;
+    const data = c.SDL_LoadFile(path, &size) orelse return;
+    // the old game's save file is named after rom_path, so flush before changing it
     flushSram();
     if (rom) |r| c.SDL_free(r.ptr);
     rom = @as([*]u8, @ptrCast(data))[0..size];
+    @memcpy(rom_path[0..path.len], path);
     rom_len = path.len;
-    _ = c.SDL_SetWindowTitle(win, z[if (std.mem.lastIndexOfAny(u8, path, "/\\")) |i| i + 1 else 0..]);
+    _ = c.SDL_SetWindowTitle(win, path[if (std.mem.lastIndexOfAny(u8, path, "/\\")) |i| i + 1 else 0..]);
     start();
 }
 
