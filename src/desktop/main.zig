@@ -67,6 +67,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     cfg.sound.psg = @min(cfg.sound.psg, 200);
     for (&cfg.sound.eq) |*db| db.* = std.math.clamp(db.*, -12, 12);
     core.debug.md = md;
+    md.init(&.{}, config()); // the panels show a console without a game
 
     // nvidia's opengl shows nothing when video memory is nearly full, and vulkan with vsync hangs while the window is hidden
     // so linux uses vulkan without vsync, and the main loop sleeps between frames instead
