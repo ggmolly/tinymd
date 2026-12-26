@@ -147,6 +147,7 @@ pub const Md = struct {
     sram: [0x10000]u8 = @splat(0),
     sram_start: u32 = 0,
     sram_end: u32 = 0,
+    sram_lanes: u16 = 0, // the bytes of a word the chip is wired to
     sram_on: bool = false,
     sram_wp: bool = false,
     sram_dirty: bool = false,
@@ -164,9 +165,15 @@ pub const Md = struct {
         if (rom.len >= 0x1bc and rom[0x1b0] == 'R' and rom[0x1b1] == 'A') {
             md.sram_start = std.mem.readInt(u32, rom[0x1b4..0x1b8], .big) & 0xffffff;
             md.sram_end = std.mem.readInt(u32, rom[0x1b8..0x1bc], .big) & 0xffffff;
+            md.sram_lanes = switch (rom[0x1b2] >> 3 & 3) {
+                0 => 0xffff,
+                2 => 0xff00,
+                else => 0x00ff,
+            };
         } else {
             md.sram_start = 0x200000;
             md.sram_end = 0x20ffff;
+            md.sram_lanes = 0x00ff;
         }
         md.sram_on = rom.len <= md.sram_start;
         md.eeprom = .detect(rom);
@@ -409,7 +416,9 @@ pub const Md = struct {
         }
         if (md.sram_wp or !md.sramMapped(a) or a > 0x3fffff)
             return debug.alert(if (a > 0x3fffff) .unmapped_write else .rom_write, a);
-        md.sram[a & 0xffff] = @truncate(v);
+        const lanes = if (mask == 0xffff) md.sram_lanes else mask;
+        if (lanes & 0xff00 != 0) md.sram[a & 0xfffe] = @truncate(v >> 8);
+        if (lanes & 0x00ff != 0) md.sram[a & 0xfffe | 1] = @truncate(v);
         md.sram_dirty = true;
     }
 
@@ -535,6 +544,24 @@ pub const Md = struct {
 
 test {
     _ = .{ debug, smd, port, mixer, @import("eeprom.zig"), @import("vdp.zig") };
+}
+
+test "a word written to battery ram reaches the bytes its chip is wired to" {
+    const S = struct {
+        var md: Md = undefined;
+        var rom: [0x200]u8 = @splat(0);
+    };
+    const md = &S.md;
+    // types of the sega header: 16 bits, even bytes, odd bytes
+    for ([_]u8{ 0xe0, 0xf0, 0xf8 }, [_]u16{ 0x1234, 0x1200, 0x0034 }) |kind, want| {
+        S.rom[0x1b0..0x1bc].* = .{ 'R', 'A', kind, 0x20, 0, 0x20, 0, 0, 0, 0x20, 0x3f, 0xff };
+        md.init(&S.rom, .{});
+        md.write16(0x200010, 0x1234);
+        try std.testing.expectEqual(want, md.read16(0x200010));
+        md.write8(0x200013, 0x56);
+        try std.testing.expectEqual(0x56, md.read8(0x200013));
+        try std.testing.expect(md.sram_dirty);
+    }
 }
 
 fn byteOf(w: u16, a: u32) u8 {
