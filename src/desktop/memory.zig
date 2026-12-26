@@ -73,7 +73,7 @@ export fn mem_peek(mem: c_int, addr: u32) c_int {
     return if (byteAt(mem, addr)) |p| p.* else -1;
 }
 
-fn poke(mem: c_int, addr: u32, v: u8) bool {
+pub fn poke(mem: c_int, addr: u32, v: u8) bool {
     const p = byteAt(mem, addr) orelse return false;
     switch (mem) {
         c.MEM_VRAM, c.MEM_CRAM, c.MEM_VSRAM => md.vdp.poke(@fromBackingInt(@intCast(mem_area(mem).space)), @intCast(addr), v),

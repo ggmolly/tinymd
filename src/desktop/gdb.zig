@@ -3,6 +3,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const app = @import("app.zig");
+const memory = @import("memory.zig");
 const c = app.c;
 const md = &app.md;
 const debug = app.core.debug;
@@ -39,6 +40,7 @@ var in: [packet_size + 4]u8 = undefined;
 var in_len: usize = 0;
 var ack = true;
 var running = false; // what gdb believes
+var greeted = false; // the first byte was gdb's, any web page can connect too
 // breakpoints gdb asked for, at the addresses it knows: linkers may set bits the 68000 doesn't have
 const Mine = struct { type: u8, addr: u32, len: u32 };
 var mine: [debug.breaks.list.len]Mine = undefined;
@@ -61,6 +63,7 @@ pub fn update() void {
         in_len = 0;
         ack = true;
         running = false;
+        greeted = false;
     }
     if (running and app.shell.paused) {
         running = false;
@@ -68,7 +71,7 @@ pub fn update() void {
         var w = begin(&buf);
         stopReply(&w, 2) catch unreachable;
         finish(&w);
-    } else if (!running) app.shell.paused = true;
+    } else if (greeted and !running) app.shell.paused = true;
     // gdb asks many small questions while the game is stopped, so give it the time the game would take
     const end = c.SDL_GetTicks() + 12;
     while (client != null and ready(client.?, if (running) 0 else 2)) {
@@ -126,7 +129,12 @@ fn leave(pause: bool) void {
 
 fn receive() void {
     const got = recv(client.?, in[in_len..].ptr, in.len - in_len, 0);
-    if (got <= 0) return leave(false);
+    if (got <= 0) return leave(!greeted and app.shell.paused);
+    if (!greeted) {
+        if (std.mem.indexOfScalar(u8, "+$\x03", in[0]) == null) return leave(app.shell.paused);
+        greeted = true;
+        app.shell.paused = true;
+    }
     in_len += @intCast(got);
     var used: usize = 0;
     while (take(in[used..in_len])) |f| {
@@ -237,7 +245,7 @@ fn handle(p: []u8, w: *std.Io.Writer) !bool {
             const at, const len = try pair(where);
             const bytes = if (p[0] == 'X') data else try std.fmt.hexToBytes(@constCast(data), data);
             if (bytes.len != len) return error.Length;
-            for (bytes, 0..) |b, i| (md.byteAt(at +% @as(u32, @intCast(i))) orelse return error.Unmapped).* = b;
+            for (bytes, 0..) |b, i| if (!memory.poke(c.MEM_BUS, at +% @as(u32, @intCast(i)) & 0xffffff, b)) return error.Unmapped;
             try w.writeAll("OK");
         },
         'Z', 'z' => {
