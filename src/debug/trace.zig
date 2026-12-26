@@ -115,6 +115,7 @@ pub const Track = struct {
     fn push(t: *Track, at: State, vec: u8, from: u32) void {
         if (t.n == t.frames.len) {
             // endless recursion: forget the oldest call
+            t.frames[1].func.open -= 1;
             std.mem.copyForwards(Frame, t.frames[1 .. t.n - 1], t.frames[2..t.n]);
             t.n -= 1;
         }
@@ -126,7 +127,9 @@ pub const Track = struct {
 
     // a frame ends when the stack is above its return address, whatever the way it got there
     fn drop(t: *Track, super: bool, sp: u32, clock: u64) void {
-        while (t.n > 1 and t.top().super == super and t.top().sp < sp) {
+        // a stack that starts at 0 goes on from the top of memory
+        const sign: u5 = if (t == &tracks[0]) 31 else 15;
+        while (t.n > 1 and t.top().super == super and (t.top().sp -% sp) >> sign & 1 != 0) {
             const f = t.top();
             const time = clock -| f.start;
             f.func.open -= 1;
