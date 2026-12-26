@@ -29,13 +29,13 @@ pub fn main(init: std.process.Init) !void {
         md.runFrame();
         samples += md.audio().len;
         sound.update(std.mem.sliceAsBytes(md.audio()));
-        hashScreen(&video, md.screen(true));
+        md.screen(true).hash(&video);
         if (every != 0 and f % every == 0) try dump(init, md, try std.fmt.allocPrint(init.arena.allocator(), "{s}.{d}.ppm", .{ args[3], f }));
     }
 
     const s = md.screen(true);
     var hash = std.hash.Fnv1a_64.init();
-    hashScreen(&hash, s);
+    s.hash(&hash);
     std.debug.print("frames {d}  {d}x{d}  hash {x:0>16}  audio {d} samples  all frames: sound {x:0>16} video {x:0>16}\n", .{ frames, s.width, s.height, hash.final(), samples, sound.final(), video.final() });
 
     if (args.len > 3) try dump(init, md, args[3]);
@@ -44,10 +44,6 @@ pub fn main(init: std.process.Init) !void {
 
 fn hold(md: *core.Md, b: core.Buttons) void {
     md.input.pads[0] = @as(u12, @bitCast(b));
-}
-
-fn hashScreen(hash: *std.hash.Fnv1a_64, s: core.Screen) void {
-    for (0..s.height) |y| hash.update(std.mem.sliceAsBytes(s.pixels[y * s.stride ..][0..s.width]));
 }
 
 fn dump(init: std.process.Init, md: *core.Md, path: []const u8) !void {

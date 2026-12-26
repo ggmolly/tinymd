@@ -401,6 +401,21 @@ pub const Md = struct {
         }
     }
 
+    // the 68000 goes on from `pc`: its two prefetched words are read without side effects
+    pub fn jump(md: *Md, pc: u32) void {
+        const a = pc & 0xfffffe;
+        md.cpu.state = .run;
+        md.cpu.pc = a + 4;
+        md.cpu.ird = md.wordAt(a);
+        md.cpu.irc = md.wordAt(a + 2);
+    }
+
+    fn wordAt(md: *Md, a: u32) u16 {
+        const hi = md.byteAt(a) orelse return 0;
+        const lo = md.byteAt(a + 1) orelse return 0;
+        return @as(u16, hi.*) << 8 | lo.*;
+    }
+
     fn sramMapped(md: *const Md, a: u32) bool {
         return md.sram_on and a >= md.sram_start & ~@as(u32, 1) and a <= md.sram_end;
     }

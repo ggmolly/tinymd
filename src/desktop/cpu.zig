@@ -121,13 +121,7 @@ export fn cpu_reg(cpu: c_int, i: c_int) u32 {
 export fn cpu_set_reg(cpu: c_int, i: c_int, v: u32) void {
     if (which(cpu) == .m68k) return switch (i) {
         0...15 => (if (i & 1 == 0) &md.cpu.d[@intCast(i >> 1)] else &md.cpu.a[@intCast(i >> 1)]).* = v,
-        16 => {
-            const pc = v & 0xfffffe;
-            md.cpu.ird = trace.word(pc);
-            md.cpu.irc = trace.word(pc + 2);
-            md.cpu.pc = pc + 4;
-            md.cpu.state = .run;
-        },
+        16 => md.jump(v),
         17 => md.cpu.setSr(@truncate(v)),
         else => md.cpu.sp_alt = v,
     };
@@ -209,14 +203,6 @@ export fn code_back(cpu: c_int, addr: u32, n: c_int) u32 {
     return at;
 }
 
-// `name+$12`, or the address when no symbol is close
-fn nameOf(cpu: Cpu, addr: u32, out: []u8) void {
-    var w: std.Io.Writer = .fixed(out[0 .. out.len - 1]);
-    const s = if (cpu == .m68k) debug.symbols.nameOf(addr) else null;
-    (if (s) |n| (if (n.offset == 0) w.writeAll(n.text) else w.print("{s}+${X}", .{ n.text, n.offset })) else if (cpu == .z80) w.print("${X:0>4}", .{addr}) else w.print("${X:0>6}", .{addr})) catch {};
-    out[w.end] = 0;
-}
-
 // breakpoints
 
 comptime {
@@ -259,82 +245,27 @@ export fn call_row(cpu: c_int, i: c_int, out: *c.Call) void {
     const t = trace.follow(which(cpu));
     const n: usize = t.n - 1 - @as(usize, @intCast(i));
     out.addr = if (i == 0) t.last.pc else t.frames[n + 1].from;
-    nameOf(which(cpu), out.addr, &out.name);
+    trace.nameOf(which(cpu), out.addr, &out.name);
     const vec = t.frames[n].vec;
     const entry = t.frames[n].entry;
     var w: std.Io.Writer = .fixed(out.what[0 .. out.what.len - 1]);
-    (if (vec == 0) (if (out.name[0] == '$' and n != 0 and entry != 0) w.print("in ${X}", .{entry})) else if (which(cpu) == .z80) w.writeAll("interrupt") else switch (vec) {
-        24...31 => w.print("interrupt {d}", .{vec - 24}),
-        32...47 => w.print("trap {d}", .{vec - 32}),
-        2...11 => w.writeAll(([_][]const u8{ "bus error", "address error", "illegal instruction", "division by zero", "chk", "trapv", "privilege violation", "trace", "line A", "line F" })[vec - 2]),
-        else => w.print("exception {d}", .{vec}),
-    }) catch {};
+    (if (vec == 0 and out.name[0] == '$' and n != 0 and entry != 0) w.print("in ${X}", .{entry}) else trace.cause(which(cpu), vec, &w)) catch {};
     out.what[w.end] = 0;
 }
 
-// trace: a block of up to 16 instructions run several times in a row is listed once
+// trace
 
-const Row = struct { step: u16, repeats: u16 };
-var rows: [4096]Row = undefined;
+var rows: [4096]trace.Row = undefined;
 var rows_n: usize = 0;
 var rows_of: struct { cpu: c_int = -1, n: u32 = 0 } = .{};
 
 export fn trace_rows(cpu: c_int) c_int {
     const n = if (which(cpu) == .m68k) trace.m68k.n else trace.z80.n;
     if (rows_of.cpu != cpu or rows_of.n != n) {
-        rows_n = if (which(cpu) == .m68k) fold(&trace.m68k) else fold(&trace.z80);
+        rows_n = if (which(cpu) == .m68k) trace.fold(&trace.m68k, &rows) else trace.fold(&trace.z80, &rows);
         rows_of = .{ .cpu = cpu, .n = n };
     }
     return @intCast(rows_n);
-}
-
-fn fold(ring: anytype) usize {
-    const n = ring.len();
-    var out: usize = 0;
-    var i: u32 = 0;
-    while (i < n) {
-        var len: u32 = 1;
-        const times = while (len <= 16) : (len += 1) {
-            var k: u32 = 0;
-            while (i + k + len < n and ring.at(i + k).pc == ring.at(i + k + len).pc) k += 1;
-            if (k >= 2 * len) break k / len;
-        } else 0;
-        if (times == 0) len = 1;
-        for (0..len) |k| rows[out + k] = .{ .step = @intCast(i + k), .repeats = 0 };
-        out += len;
-        if (times != 0) {
-            rows[out] = .{ .step = @intCast(i), .repeats = @intCast(times) };
-            out += 1;
-        }
-        i += len * (times + 1);
-    }
-    return out;
-}
-
-var code: []const u8 = &.{}; // the bytes of the instruction being decoded, it may have changed since
-var code_at: u32 = 0;
-
-fn codeByte(a: u16) u8 {
-    const i = a -% @as(u16, @truncate(code_at));
-    return if (i < code.len) code[i] else 0;
-}
-
-fn codeWord(a: u32) u16 {
-    const i = (a -% code_at) / 2;
-    return if (i < 5) std.mem.bytesAsSlice(u16, code)[i] else 0;
-}
-
-fn stepText(cpu: Cpu, i: u32, buf: *[96]u8) []const u8 {
-    if (cpu == .m68k) {
-        const s = trace.m68k.at(i);
-        code = std.mem.asBytes(&s.code);
-        code_at = s.pc;
-        return debug.dis68k.decode(codeWord, s.pc, buf).text;
-    }
-    const s = trace.z80.at(i);
-    code = &s.code;
-    code_at = s.pc;
-    return debug.disz80.decode(codeByte, s.pc, buf).text;
 }
 
 export fn trace_row(cpu: c_int, i: c_int, out: *c.TraceRow) void {
@@ -343,31 +274,12 @@ export fn trace_row(cpu: c_int, i: c_int, out: *c.TraceRow) void {
     out.changes[0] = 0;
     if (row.repeats != 0) return;
     var buf: [96]u8 = undefined;
-    copy(&out.text, stepText(which(cpu), row.step, &buf));
+    copy(&out.text, trace.text(which(cpu), row.step, &buf));
+    out.addr = if (which(cpu) == .m68k) trace.m68k.at(row.step).pc else trace.z80.at(row.step).pc;
     var w: std.Io.Writer = .fixed(out.changes[0 .. out.changes.len - 1]);
-    if (which(cpu) == .m68k) {
-        const s = trace.m68k.at(row.step);
-        out.addr = s.pc;
-        const more = row.step + 1 < trace.m68k.len();
-        const d, const a = if (more) .{ &trace.m68k.at(row.step + 1).d, &trace.m68k.at(row.step + 1).a } else .{ &md.cpu.d, &md.cpu.a };
-        for (s.d, d, 0..) |old, new, r| if (old != new) w.print("D{d}={X:0>8} ", .{ r, new }) catch {};
-        for (s.a, a, 0..) |old, new, r| if (old != new) w.print("A{d}={X:0>8} ", .{ r, new }) catch {};
-    } else {
-        const s = trace.z80.at(row.step);
-        out.addr = s.pc;
-        const new = if (row.step + 1 < trace.z80.len()) &trace.z80.at(row.step + 1).r else &md.sub.cpu.r;
-        for (z80_names, 0..) |name, r| {
-            const k = r * 2;
-            if (s.r[k] == new[k] and s.r[k + 1] == new[k + 1]) continue;
-            // a comes after the flags
-            const hi, const lo = if (r == 3) .{ new[7], new[6] } else .{ new[k], new[k + 1] };
-            w.print("{s}={X:0>2}{X:0>2} ", .{ name, hi, lo }) catch {};
-        }
-    }
+    trace.changes(which(cpu), row.step, &w);
     out.changes[w.end] = 0;
 }
-
-const z80_names = [_][]const u8{ "BC", "DE", "HL", "AF", "IX", "IY" };
 
 export fn trace_save(cpu: c_int) void {
     if (app.rom == null) return;
@@ -377,30 +289,11 @@ export fn trace_save(cpu: c_int) void {
     for (0..if (which(cpu) == .m68k) trace.m68k.len() else trace.z80.len()) |i| {
         var line: [400]u8 = undefined;
         var w: std.Io.Writer = .fixed(&line);
-        printStep(which(cpu), @intCast(i), &w) catch unreachable;
+        trace.print(which(cpu), @intCast(i), &w) catch unreachable;
         ok = c.SDL_WriteIO(file, &line, w.end) == w.end and ok;
     }
     ok = c.SDL_CloseIO(file) and ok;
     if (ok) app.notice("Trace saved next to the game", .{}) else app.notice("Can't write next to the game", .{});
-}
-
-fn printStep(cpu: Cpu, i: u32, w: *std.Io.Writer) !void {
-    var buf: [96]u8 = undefined;
-    const text = stepText(cpu, i, &buf);
-    if (cpu == .m68k) {
-        const s = trace.m68k.at(i);
-        try w.print("{X:0>6}  {s:<36}", .{ s.pc, text });
-        for (s.d, 0..) |v, r| try w.print(" D{d}={X:0>8}", .{ r, v });
-        for (s.a, 0..) |v, r| try w.print(" A{d}={X:0>8}", .{ r, v });
-        return w.print(" SR={X:0>4}\n", .{s.sr});
-    }
-    const s = trace.z80.at(i);
-    try w.print("{X:0>4}  {s:<24}", .{ s.pc, text });
-    for (z80_names, 0..) |name, r| {
-        const hi, const lo = if (r == 3) .{ s.r[7], s.r[6] } else .{ s.r[r * 2], s.r[r * 2 + 1] };
-        try w.print(" {s}={X:0>2}{X:0>2}", .{ name, hi, lo });
-    }
-    try w.print(" SP={X:0>4}\n", .{s.sp});
 }
 
 // profiler
@@ -448,7 +341,7 @@ export fn func_row(i: c_int, out: *c.FuncRow) void {
     const f = funcs[@intCast(i)];
     const t = funcTime(f);
     out.* = .{ .addr = f.addr, .calls = cycles(t.calls * 7), .own = cycles(t.own), .total = cycles(t.total) };
-    if (f == &trace.others) copy(&out.name, "Others") else nameOf(.m68k, f.addr, &out.name);
+    if (f == &trace.others) copy(&out.name, "Others") else trace.nameOf(.m68k, f.addr, &out.name);
 }
 
 export fn func_frame() f64 {

@@ -27,6 +27,28 @@ pub const Buttons = packed struct(u12) {
     mode: bool = false,
 };
 
+pub const letters = "UDLRBCASZYXM"; // names of the buttons in a macro, in the bit order of Buttons
+
+// the buttons a macro holds in one of its frames, null after the last one
+pub fn macroAt(text: []const u8, frame: u32) ?u12 {
+    var left = frame;
+    var steps = std.mem.tokenizeScalar(u8, text, ' ');
+    while (steps.next()) |s| {
+        const digits = std.mem.indexOfNone(u8, s, "0123456789") orelse s.len;
+        const frames = std.fmt.parseInt(u32, s[0..digits], 10) catch continue;
+        if (left >= frames) {
+            left -= frames;
+            continue;
+        }
+        var held: u12 = 0;
+        for (s[digits..]) |l| if (std.mem.indexOfScalar(u8, letters, std.ascii.toUpper(l))) |i| {
+            held |= @as(u12, 1) << @intCast(i);
+        };
+        return held;
+    }
+    return null;
+}
+
 // four_way takes both ports, the player should plug it in the two of them
 pub const Device = enum(u8) { none, pad3, pad6, team_player, four_way, mouse, menacer, justifier, activator, xe1ap, keyboard, piano, xband };
 

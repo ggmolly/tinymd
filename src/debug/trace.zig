@@ -64,7 +64,19 @@ pub const Track = struct {
         if (now.clock == t.last.clock) return;
         const last = t.last;
         const profile = show.profile and t == &tracks[0];
-        if (profile) t.top().func.now.own += now.clock -| last.clock;
+        if (profile) {
+            const time = now.clock -| last.clock;
+            t.top().func.now.own += time;
+            for (ranges[0..ranges_n]) |*r| {
+                const in = last.pc >= r.lo and last.pc <= r.hi;
+                if (in) {
+                    r.time += time;
+                    r.steps += 1;
+                    r.entries += @intFromBool(!r.inside);
+                }
+                r.inside = in;
+            }
+        }
         t.last = now;
         t.entered = t.vec;
         t.vec = 0;
@@ -231,6 +243,10 @@ pub const Func = struct {
 
 pub var funcs: [1024]Func = @splat(.{}); // hash table by address
 pub var others: Func = .{ .used = true }; // when it is full
+// time spent between two addresses whatever called them, for code no call enters (run from ram)
+pub const Range = struct { lo: u32, hi: u32, time: u64 = 0, steps: u64 = 0, entries: u64 = 0, inside: bool = false };
+pub var ranges: [64]Range = undefined;
+pub var ranges_n: u32 = 0;
 pub var profile_frames: u64 = 0;
 var profiled: u32 = 0;
 
@@ -252,6 +268,7 @@ pub fn restartProfile() void {
 fn clearProfile() void {
     @memset(&funcs, .{});
     others = .{ .used = true };
+    for (ranges[0..ranges_n]) |*r| r.* = .{ .lo = r.lo, .hi = r.hi };
     profile_frames = 0;
     profiled = debug.md.vdp.frame;
 }
@@ -294,4 +311,151 @@ pub fn execZ80() void {
     if (!show.history or !starts(.z80)) return;
     const c = &debug.md.sub.cpu;
     z80.add().* = .{ .pc = c.pc, .sp = c.sp, .r = c.r, .code = .{ byte(c.pc), byte(c.pc +% 1), byte(c.pc +% 2), byte(c.pc +% 3) } };
+}
+
+// a block of up to 16 instructions run several times in a row is listed once
+// then a row with `repeats` stands for the `len` lines above it
+pub const Row = struct { step: u16, repeats: u16 = 0, len: u8 = 0 };
+
+pub fn fold(ring: anytype, rows: []Row) usize {
+    const n = ring.len();
+    var out: usize = 0;
+    var i: u32 = 0;
+    while (i < n) {
+        var len: u32 = 1;
+        const times = while (len <= 16) : (len += 1) {
+            var k: u32 = 0;
+            while (i + k + len < n and ring.at(i + k).pc == ring.at(i + k + len).pc) k += 1;
+            if (k >= 2 * len) break k / len;
+        } else 0;
+        if (times == 0) len = 1;
+        for (0..len) |k| rows[out + k] = .{ .step = @intCast(i + k) };
+        out += len;
+        if (times != 0) {
+            rows[out] = .{ .step = @intCast(i), .repeats = @intCast(times), .len = @intCast(len) };
+            out += 1;
+        }
+        i += len * (times + 1);
+    }
+    return out;
+}
+
+var code: []const u8 = &.{}; // the bytes of the instruction being decoded, it may have changed since
+var code_at: u32 = 0;
+
+fn codeByte(a: u16) u8 {
+    const i = a -% @as(u16, @truncate(code_at));
+    return if (i < code.len) code[i] else 0;
+}
+
+fn codeWord(a: u32) u16 {
+    const i = (a -% code_at) / 2;
+    return if (i < 5) std.mem.bytesAsSlice(u16, code)[i] else 0;
+}
+
+// the instruction of a step, 0 is the oldest
+pub fn text(cpu: Cpu, i: u32, buf: *[96]u8) []const u8 {
+    if (cpu == .m68k) {
+        const s = m68k.at(i);
+        code = std.mem.asBytes(&s.code);
+        code_at = s.pc;
+        return debug.dis68k.decode(codeWord, s.pc, buf).text;
+    }
+    const s = z80.at(i);
+    code = &s.code;
+    code_at = s.pc;
+    return debug.disz80.decode(codeByte, s.pc, buf).text;
+}
+
+const z80_names = [_][]const u8{ "BC", "DE", "HL", "AF", "IX", "IY" };
+
+// the registers a step changed
+pub fn changes(cpu: Cpu, i: u32, w: *std.Io.Writer) void {
+    if (cpu == .m68k) {
+        const s = m68k.at(i);
+        const more = i + 1 < m68k.len();
+        const d, const a = if (more) .{ &m68k.at(i + 1).d, &m68k.at(i + 1).a } else .{ &debug.md.cpu.d, &debug.md.cpu.a };
+        for (s.d, d, 0..) |old, new, r| if (old != new) w.print("D{d}={X:0>8} ", .{ r, new }) catch {};
+        for (s.a, a, 0..) |old, new, r| if (old != new) w.print("A{d}={X:0>8} ", .{ r, new }) catch {};
+        return;
+    }
+    const s = z80.at(i);
+    const new = if (i + 1 < z80.len()) &z80.at(i + 1).r else &debug.md.sub.cpu.r;
+    for (z80_names, 0..) |name, r| {
+        const k = r * 2;
+        if (s.r[k] == new[k] and s.r[k + 1] == new[k + 1]) continue;
+        // a comes after the flags
+        const hi, const lo = if (r == 3) .{ new[7], new[6] } else .{ new[k], new[k + 1] };
+        w.print("{s}={X:0>2}{X:0>2} ", .{ name, hi, lo }) catch {};
+    }
+}
+
+// a step with every register, on one line
+pub fn print(cpu: Cpu, i: u32, w: *std.Io.Writer) !void {
+    var buf: [96]u8 = undefined;
+    const ins = text(cpu, i, &buf);
+    if (cpu == .m68k) {
+        const s = m68k.at(i);
+        try w.print("{X:0>6}  {s:<36}", .{ s.pc, ins });
+        for (s.d, 0..) |v, r| try w.print(" D{d}={X:0>8}", .{ r, v });
+        for (s.a, 0..) |v, r| try w.print(" A{d}={X:0>8}", .{ r, v });
+        return w.print(" SR={X:0>4}\n", .{s.sr});
+    }
+    const s = z80.at(i);
+    try w.print("{X:0>4}  {s:<24}", .{ s.pc, ins });
+    for (z80_names, 0..) |name, r| {
+        const hi, const lo = if (r == 3) .{ s.r[7], s.r[6] } else .{ s.r[r * 2], s.r[r * 2 + 1] };
+        try w.print(" {s}={X:0>2}{X:0>2}", .{ name, hi, lo });
+    }
+    try w.print(" SP={X:0>4}\n", .{s.sp});
+}
+
+// `name+$12`, or the address when no symbol is close, ends with a 0
+pub fn nameOf(cpu: Cpu, addr: u32, out: []u8) void {
+    var w: std.Io.Writer = .fixed(out[0 .. out.len - 1]);
+    const s = if (cpu == .m68k) debug.symbols.nameOf(addr) else null;
+    (if (s) |n| (if (n.offset == 0) w.writeAll(n.text) else w.print("{s}+${X}", .{ n.text, n.offset })) else if (cpu == .z80) w.print("${X:0>4}", .{addr}) else w.print("${X:0>6}", .{addr})) catch {};
+    out[w.end] = 0;
+}
+
+// what an exception vector is for, nothing for a call
+pub fn cause(cpu: Cpu, vec: u8, w: *std.Io.Writer) !void {
+    if (vec == 0) return;
+    if (cpu == .z80) return w.writeAll("interrupt");
+    return switch (vec) {
+        24...31 => w.print("interrupt {d}", .{vec - 24}),
+        32...47 => w.print("trap {d}", .{vec - 32}),
+        2...11 => w.writeAll(([_][]const u8{ "bus error", "address error", "illegal instruction", "division by zero", "chk", "trapv", "privilege violation", "trace", "line A", "line F" })[vec - 2]),
+        else => w.print("exception {d}", .{vec}),
+    };
+}
+
+test "a range counts the time of code in ram that nothing called" {
+    const gpa = std.testing.allocator;
+    const md = try gpa.create(@import("../md.zig").Md);
+    defer gpa.destroy(md);
+    var rom: [0x400]u8 = @splat(0);
+    rom[0..8].* = .{ 0, 0xff, 0xff, 0, 0, 0, 2, 0 };
+    rom[0x200..0x206].* = .{ 0x4e, 0xf9, 0, 0xff, 1, 0 }; // jmp $ff0100
+    md.init(&rom, .{});
+    md.ram[0x100..0x104].* = .{ 0x52, 0x40, 0x60, 0xfc }; // addq #1,d0, bra $ff0100
+    debug.md = md;
+    debug.breaks.n = 0;
+    debug.run.hold();
+    tracks = @splat(.{});
+    ranges[0..2].* = .{ .{ .lo = 0x200, .hi = 0x205 }, .{ .lo = 0xff0100, .hi = 0xff0103 } };
+    ranges_n = 2;
+    show = .{ .profile = true };
+    defer {
+        show = .{};
+        ranges_n = 0;
+        debug.update();
+    }
+    debug.update();
+    const start = md.clock;
+    for (0..2) |_| md.runFrame();
+    _ = follow(.m68k);
+    try std.testing.expectEqual(1, ranges[1].entries);
+    try std.testing.expect(ranges[1].steps > 1000);
+    try std.testing.expectEqual(md.clock - start, ranges[0].time + ranges[1].time);
 }

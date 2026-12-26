@@ -11,7 +11,6 @@ comptime {
 }
 
 const dead = 12000; // of 32767, a stick pushed further is a direction
-const letters = "UDLRBCASZYXM"; // names of the buttons in a macro, in the bit order of Buttons
 const steer = [4]u8{ axis(c.SDL_GAMEPAD_AXIS_LEFTY, true), axis(c.SDL_GAMEPAD_AXIS_LEFTY, false), axis(c.SDL_GAMEPAD_AXIS_LEFTX, true), axis(c.SDL_GAMEPAD_AXIS_LEFTX, false) };
 
 const default_buttons = [_]u8{
@@ -59,7 +58,7 @@ const Hands = struct {
         }
         if (h.macro) |m| {
             defer h.frame += 1;
-            if (macroAt(textOf(&p.macros[m]), h.frame)) |b| return b;
+            if (core.port.macroAt(textOf(&p.macros[m]), h.frame)) |b| return b;
             h.macro = null;
         }
         return h.turbo(@truncate(held), @truncate(p.turbo), half);
@@ -490,26 +489,6 @@ fn textOf(t: *const c.Text) []const u8 {
     return std.mem.sliceTo(std.mem.asBytes(t), 0);
 }
 
-// the buttons a macro holds in one of its frames, null after the last one
-fn macroAt(text: []const u8, frame: u32) ?u12 {
-    var left = frame;
-    var steps = std.mem.tokenizeScalar(u8, text, ' ');
-    while (steps.next()) |s| {
-        const digits = std.mem.indexOfNone(u8, s, "0123456789") orelse s.len;
-        const frames = std.fmt.parseInt(u32, s[0..digits], 10) catch continue;
-        if (left >= frames) {
-            left -= frames;
-            continue;
-        }
-        var held: u12 = 0;
-        for (s[digits..]) |l| if (std.mem.indexOfScalar(u8, letters, std.ascii.toUpper(l))) |i| {
-            held |= @as(u12, 1) << @intCast(i);
-        };
-        return held;
-    }
-    return null;
-}
-
 // writes what a player does as the steps of a macro
 const Recorder = struct {
     player: usize,
@@ -537,7 +516,7 @@ const Recorder = struct {
         const start = w.end;
         errdefer @memset(w.buffer[start..], 0);
         try w.print("{s}{d}", .{ if (start == 0) "" else " ", r.frames });
-        for (letters, 0..) |l, i| if (r.held >> @intCast(i) & 1 != 0) try w.writeByte(l);
+        for (core.port.letters, 0..) |l, i| if (r.held >> @intCast(i) & 1 != 0) try w.writeByte(l);
     }
 };
 
@@ -584,8 +563,8 @@ test "a recording reads back as it was played" {
     for (played) |b| try r.add(b);
     try r.flush();
     try std.testing.expectEqualStrings("2D 1DR 3 2RA", std.mem.sliceTo(&buf, 0));
-    for (played[2..], 0..) |b, i| try std.testing.expectEqual(b, macroAt(std.mem.sliceTo(&buf, 0), @intCast(i)));
-    try std.testing.expectEqual(null, macroAt(std.mem.sliceTo(&buf, 0), played.len - 2));
+    for (played[2..], 0..) |b, i| try std.testing.expectEqual(b, core.port.macroAt(std.mem.sliceTo(&buf, 0), @intCast(i)));
+    try std.testing.expectEqual(null, core.port.macroAt(std.mem.sliceTo(&buf, 0), played.len - 2));
     // a full slot ends with a whole step
     r = .{ .player = 0, .macro = 0, .out = .fixed(&buf) };
     const full = while (true) {

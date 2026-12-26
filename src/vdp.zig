@@ -6,7 +6,18 @@ const debug = @import("debug.zig");
 pub const max_w = 347;
 pub const max_h = 588;
 
-pub const Screen = struct { pixels: []const u32, stride: usize, width: usize, height: usize };
+pub const Screen = struct {
+    pixels: []const u32,
+    stride: usize,
+    width: usize,
+    height: usize,
+
+    pub fn hash(s: Screen, h: *std.hash.Fnv1a_64) void {
+        for (0..s.height) |y| h.update(std.mem.sliceAsBytes(s.pixels[y * s.stride ..][0..s.width]));
+    }
+};
+
+pub const SpriteEntry = struct { link: u8, w: u8, h: u8, word: u16, x: i16, y: i16 };
 
 pub const line_mclk = 3420;
 const border_l = 13;
@@ -286,6 +297,21 @@ pub const Vdp = struct {
     pub fn satBase(v: *const Vdp) u17 {
         const a = @as(u17, v.regs[5]) << 9 & @as(u17, if (v.regs[1] & 0x80 != 0) 0x1ffff else 0xffff);
         return if (v.h40()) a & 0x1fc00 else a;
+    }
+
+    // an entry of the sprite list as the vdp sees it: link, size and y from its cache, the rest from vram
+    pub fn sprite(v: *const Vdp, i: u8) SpriteEntry {
+        const e = v.sat[@as(usize, i) * 4 ..][0..4];
+        const table = @as(u16, @truncate(v.satBase())) +% @as(u16, if (v.h40()) i else i & 63) * 8;
+        const y: i16 = @intCast((@as(u16, e[0]) << 8 | e[1]) & @as(u16, if (v.dbl()) 0x3ff else 0x1ff));
+        return .{
+            .link = e[3] & 0x7f,
+            .w = (e[2] >> 2 & 3) + 1,
+            .h = (e[2] & 3) + 1,
+            .word = v.vw(table +% 4),
+            .x = @as(i16, @intCast(v.vw(table +% 6) & 0x1ff)) - 128,
+            .y = y - @as(i16, if (v.dbl()) 256 else 128),
+        };
     }
 
     pub fn vw(v: *const Vdp, a: u16) u16 {

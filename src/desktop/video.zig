@@ -237,7 +237,7 @@ export fn sprites_read() *const c.Sprites {
     return &sprites;
 }
 
-// walks the list like the vdp: links and heights from its cache, the rest from vram
+// walks the list like the vdp
 fn readSprites() void {
     const wide = vdp.h40();
     const tall = vdp.dbl();
@@ -250,18 +250,8 @@ fn readSprites() void {
     @memset(&sprites.line, std.mem.zeroes(c.SpriteLine));
     var i: u8 = 0;
     for (sprites.list[0..total]) |*s| {
-        const e = vdp.sat[@as(usize, i) * 4 ..][0..4];
-        const table = @as(u16, @truncate(vdp.satBase())) +% @as(u16, if (wide) i else i & 63) * 8;
-        const y: i16 = @intCast((@as(u16, e[0]) << 8 | e[1]) & @as(u16, if (tall) 0x3ff else 0x1ff));
-        s.* = .{
-            .index = i,
-            .link = e[3] & 0x7f,
-            .w = (e[2] >> 2 & 3) + 1,
-            .h = (e[2] & 3) + 1,
-            .word = vdp.vw(table +% 4),
-            .x = @as(i16, @intCast(vdp.vw(table +% 6) & 0x1ff)) - 128,
-            .y = y - @as(i16, if (tall) 256 else 128),
-        };
+        const e = vdp.sprite(i);
+        s.* = .{ .index = i, .link = e.link, .w = e.w, .h = e.h, .word = e.word, .x = e.x, .y = e.y };
         sprites.n += 1;
         for (0..s.h * rows) |k| {
             const line = @as(i32, s.y) + @as(i32, @intCast(k));

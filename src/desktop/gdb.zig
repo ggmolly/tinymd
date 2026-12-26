@@ -334,12 +334,7 @@ fn setRegister(i: usize, v: u32) void {
         0...7 => cpu.d[i] = v,
         8...15 => cpu.a[i - 8] = v,
         16 => cpu.setSr(@truncate(v)),
-        else => if (v != pc()) {
-            cpu.state = .run;
-            cpu.pc = v +% 4;
-            cpu.ird = debug.trace.word(v);
-            cpu.irc = debug.trace.word(v +% 2);
-        },
+        else => if (v != pc()) md.jump(v),
     }
 }
 
