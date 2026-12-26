@@ -279,6 +279,7 @@ addEventListener('keyup', (e) => {
   if (e.code === 'Escape' && escOpens) { escOpens = false; openMenu(); }
   if (e.code in keys) held &= ~(1 << keys[e.code]);
 });
+addEventListener('blur', () => held = 0);
 // browsers only let sound start once the finger is up
 addEventListener('pointerup', () => audio?.ctx.resume());
 
