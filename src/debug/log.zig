@@ -100,7 +100,7 @@ pub fn reg(r: u5, value: u8) void {
         },
         30 => {
             if (value != 0) {
-                line[line_len] = value;
+                line[line_len] = @max(value, ' ');
                 line_len += 1;
             }
             if (line_len == line.len or (value == 0 and line_len != 0)) {
@@ -109,7 +109,8 @@ pub fn reg(r: u5, value: u8) void {
             }
         },
         31 => {
-            if (value & 0x80 == 0) print("Timer: {d} cycles", .{(debug.md.clock - timer) / 7});
+            // an older save state can take the clock back
+            if (value & 0x80 == 0) print("Timer: {d} cycles", .{(debug.md.clock -| timer) / 7});
             if (value & 0xc0 != 0) timer = debug.md.clock;
         },
         else => {},

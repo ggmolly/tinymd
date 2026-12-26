@@ -67,6 +67,7 @@ pub fn loaded(path: []const u8) void {
 // the names other tools give to symbol files, next to the game or where sgdk builds it
 fn findSymbols(path: []const u8) void {
     symbols.clear();
+    found_text[0] = 0xff; // the list is made again
     names = .{};
     const slash = if (std.mem.lastIndexOfAny(u8, path, "/\\")) |i| i + 1 else 0;
     const dir = path[0..slash];
