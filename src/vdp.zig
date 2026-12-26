@@ -234,8 +234,8 @@ pub const Vdp = struct {
         if (line >= 0x1ca) line -= 0x200;
         if (v.hslot > @as(u8, if (wide) 164 else 132)) line -= 1;
         const slots: usize = @intCast(6 + @divFloor(x + border_l, 2));
-        var wait = (y - line) * line_mclk + p[slots] - p[v.hslot];
-        if (wait < 0) wait += @as(i64, if (v.pal) 313 else 262) * line_mclk;
+        // a ntsc console in v30 counts more lines than its frame has
+        const wait = @mod((y - line) * line_mclk + p[slots] - p[v.hslot], @as(i64, if (v.pal) 313 else 262) * line_mclk);
         return v.cycles + @as(u64, @intCast(wait));
     }
 
@@ -780,7 +780,7 @@ pub const Vdp = struct {
     fn renderMap(v: *Vdp, word: u16, buf: *[32]u8, off: u5) void {
         const d = v.dbl();
         var a: u16 = if (d) (word & 0x3ff) << 6 else (word & 0x7ff) << 5;
-        a +%= if (word & 0x1000 != 0) @as(u16, if (d) 60 else 28) - 4 * v.voff else 4 * v.voff;
+        a +%= if (word & 0x1000 != 0) @as(u16, if (d) 60 else 28) -% 4 * v.voff else 4 * v.voff;
         const pp: u8 = @truncate(word >> 9 & 0x70);
         const flip = word & 0x800 != 0;
         for (0..4) |i| {
@@ -813,8 +813,13 @@ pub const Vdp = struct {
                 const a = seen(if (v.window) 4 else 1, if (v.window) v.tmp_a[v.off_a +% k] else if (v.window_edge) v.tmp_a[v.off_a +% ((k -% fa) & 15)] else v.tmp_a[v.off_a -% fa +% k]);
                 const b = seen(2, v.tmp_b[v.off_b -% fb +% k]);
                 const s = seen(8, v.line[x + i]);
+                // sprites are only erased when they are shown, the next line gets those under the blanked column
+                if (masked and i < 8) {
+                    v.comp[border_l + x + i] = if (sh) 0x40 else 0;
+                    continue;
+                }
                 v.line[x + i] = 0;
-                v.comp[border_l + x + i] = if (masked and i < 8) (if (sh) 0x40 else 0) else if (v.dbg == 0) mix(sh, s, a, b, bg) else v.debugMix(sh, s, a, b, bg);
+                v.comp[border_l + x + i] = if (v.dbg == 0) mix(sh, s, a, b, bg) else v.debugMix(sh, s, a, b, bg);
             }
         }
         v.off_a +%= 16;
@@ -1039,6 +1044,38 @@ test "fifo full stalls the writer" {
     v.run(&bus, clock + 3420);
     try std.testing.expectEqual(0x12, v.vram[0]);
     try std.testing.expectEqual(0x34, v.vram[9]);
+}
+
+test "a blanked left column keeps its sprite pixels for the next line" {
+    const v = testVdp();
+    var bus: TestBus = .{};
+    v.regs[5] = 0x78;
+    // 16 pixels wide on lines 43 to 50, at the left edge
+    for ([_]u8{ 0, 128 + 43, 4, 0, 0, 1, 0, 128 }, 0..) |b, i| v.vramByte(@intCast(0xf000 + i), b, .m68k);
+    @memset(v.vram[32..96], 0x11);
+    v.cram[1] = 0xeee;
+    v.updateColor(1);
+    while (v.vcounter != 50 or v.row == null or v.hslot != 0) v.slot(&bus);
+    v.regs[0] |= 0x20;
+    while (v.vcounter != 51 or v.hslot != 0) v.slot(&bus);
+    v.regs[0] &= ~@as(u8, 0x20);
+    while (v.vcounter != 53) v.slot(&bus);
+    const s = v.screen(false);
+    for ([_]usize{ 50, 50, 51, 51 }, [_]usize{ 3, 12, 3, 12 }, [_]u32{ 0, 1, 1, 0 }) |y, x, color| try std.testing.expectEqual(v.colors[color], s.pixels[y * s.stride + x]);
+}
+
+test "a game can change the video mode between two slots" {
+    var bus: TestBus = .{};
+    var v = testVdp();
+    v.regs[12] = 0x87;
+    @memset(v.vram[0..0x2000], 0x10); // flipped tiles
+    while (v.vcounter != 5 or v.hslot != 2) v.slot(&bus);
+    v.regs[12] = 0x81;
+    for (0..3) |_| v.slot(&bus);
+    v = testVdp();
+    v.regs[1] = 0x5c;
+    while (v.vcounter != 300) v.slot(&bus);
+    try std.testing.expect(v.beamAt(0, 0) >= v.cycles);
 }
 
 test "sprite per-line limit sets overflow" {
