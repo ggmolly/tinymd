@@ -31,6 +31,9 @@ static void theme() {
     st.DockingSeparatorSize = 3;
     st.SeparatorTextPadding.x = 0;
     st.SeparatorTextBorderSize = 1;
+    // windows and x11 count in real pixels, small on a dense screen
+    st.FontScaleDpi = ImMax(SDL_GetWindowDisplayScale(window), 1.f);
+    st.ScaleAllSizes(st.FontScaleDpi);
     static const ImGuiCol base[] = { ImGuiCol_WindowBg, ImGuiCol_PopupBg, ImGuiCol_TitleBg, ImGuiCol_TitleBgActive, ImGuiCol_TitleBgCollapsed, ImGuiCol_MenuBarBg, ImGuiCol_Tab, ImGuiCol_TabDimmed };
     static const ImGuiCol raised[] = { ImGuiCol_Button, ImGuiCol_FrameBg, ImGuiCol_CheckboxSelectedBg, ImGuiCol_TabSelected, ImGuiCol_TabDimmedSelected, ImGuiCol_Separator, ImGuiCol_ResizeGrip, ImGuiCol_TableHeaderBg };
     static const ImGuiCol hover[] = { ImGuiCol_ButtonHovered, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive, ImGuiCol_Header, ImGuiCol_HeaderHovered, ImGuiCol_HeaderActive, ImGuiCol_TabHovered, ImGuiCol_TabDimmedSelectedOverline };
