@@ -1,6 +1,7 @@
 // applies an ips, bps or ups patch to a rom in memory
 const std = @import("std");
 const limit = @import("rom.zig").limit;
+const part = @import("archive.zig").part;
 const Allocator = std.mem.Allocator;
 const Reader = std.Io.Reader;
 const Crc32 = std.hash.Crc32;
@@ -79,11 +80,6 @@ fn bps(gpa: Allocator, rom: []const u8, patch: []const u8) ![]u8 {
 fn move(r: *Reader, at: *usize) !void {
     const v = try number(r);
     if (v & 1 != 0) at.* -%= v >> 1 else at.* +%= v >> 1;
-}
-
-fn part(rom: []const u8, at: usize, n: usize) ![]const u8 {
-    if (n > rom.len -| at) return error.Damaged;
-    return rom[at..][0..n];
 }
 
 fn ups(gpa: Allocator, rom: []const u8, patch: []const u8) ![]u8 {

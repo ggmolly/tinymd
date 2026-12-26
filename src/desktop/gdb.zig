@@ -337,16 +337,10 @@ fn setRegister(i: usize, v: u32) void {
         else => if (v != pc()) {
             cpu.state = .run;
             cpu.pc = v +% 4;
-            cpu.ird = word(v);
-            cpu.irc = word(v +% 2);
+            cpu.ird = debug.trace.word(v);
+            cpu.irc = debug.trace.word(v +% 2);
         },
     }
-}
-
-fn word(a: u32) u16 {
-    const hi = md.byteAt(a) orelse return 0;
-    const lo = md.byteAt(a +% 1) orelse return 0;
-    return @as(u16, hi.*) << 8 | lo.*;
 }
 
 // runs one instruction of the program, interrupts that come before it are played to their end

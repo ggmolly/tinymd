@@ -25,9 +25,7 @@ static bool address(Uint32 addr, Uint32 last) {
 static void number(Uint32 v, Uint8 size, Uint8 format) {
     char s[40];
     mem_print(s, sizeof s, v, size, format);
-    ImGui::PushFont(mono, 0);
-    ImGui::TextUnformatted(s);
-    ImGui::PopFont();
+    mono_text("%s", s);
 }
 
 // editor: the selection goes from `anchor` to `cursor`, which are addresses
@@ -219,16 +217,10 @@ static void actions(const Area &area, Uint32 from, Uint32 to) {
     ImGui::EndPopup();
 }
 
-// stays on the line when `width` still fits
-static void flow(float width) {
-    ImGui::SameLine(0, em(1));
-    if (ImGui::GetContentRegionAvail().x < width) ImGui::NewLine();
-}
-
 static void selection(const Area &area, Uint32 from, Uint32 to) {
     static bool is_signed;
     ImGui::AlignTextToFramePadding();
-    hex(area.base + area.size > 0x10000 ? "$%06X" : "$%04X", from);
+    mono_text(area.base + area.size > 0x10000 ? "$%06X" : "$%04X", from);
     ImGui::SameLine();
     ImGui::TextColored(dim, to == from ? "%u byte" : "%u bytes", to - from + 1);
     for (int i = 0; i < 3; i++) {
@@ -236,13 +228,13 @@ static void selection(const Area &area, Uint32 from, Uint32 to) {
         if (!mem_load(mem, from, sizes[i], &v)) continue;
         static const char *const names[] = { "Byte", "Word", "Long" };
         static const float widths[] = { 5, 7, 10 };
-        flow(em(widths[i]));
+        flow(em(widths[i]), em(1));
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(dim, "%s", names[i]);
         ImGui::SameLine(0, em(.4f));
         number(v, sizes[i], is_signed ? AS_SIGNED : AS_UNSIGNED);
     }
-    flow(em(5));
+    flow(em(5), em(1));
     ImGui::Checkbox("Signed", &is_signed);
 }
 
@@ -302,7 +294,7 @@ void memory_editor() {
     const Uint32 from = ImMin(cursor, anchor), to = ImMax(cursor, anchor);
     actions(area, from, to);
     selection(area, from, to);
-    flow(em(20));
+    flow(em(20), em(1));
     writer(from);
     footer = ImGui::GetCursorPosY() - y;
 }
@@ -419,9 +411,7 @@ static void search_bytes() {
             s[k] = v >= 32 && v < 127 ? (char)v : '.';
         }
         s[32] = 0;
-        ImGui::PushFont(mono, 0);
-        ImGui::TextUnformatted(s);
-        ImGui::PopFont();
+        mono_text("%s", s);
         ImGui::PopID();
     }
     ImGui::EndTable();

@@ -161,10 +161,6 @@ fn decode(cpu: Cpu, addr: u32, buf: *[96]u8) debug.dis68k.Ins {
     return if (cpu == .z80) debug.disz80.decode(trace.byte, @truncate(addr), buf) else debug.dis68k.decode(trace.word, addr, buf);
 }
 
-fn mask(cpu: Cpu) u32 {
-    return if (cpu == .z80) 0xffff else 0xffffff;
-}
-
 fn copy(out: []u8, text: []const u8) void {
     const n = @min(text.len, out.len - 1);
     @memcpy(out[0..n], text[0..n]);
@@ -185,7 +181,7 @@ export fn code_lines(cpu: c_int, addr: u32, out: [*]c.CodeLine, n: c_int) void {
         copy(&l.text, ins.text);
         l.name[0] = 0;
         if (which(cpu) == .m68k) if (debug.symbols.at(at)) |name| copy(&l.name, name);
-        at = at +% ins.len & mask(which(cpu));
+        at = at +% ins.len & @as(u32, if (which(cpu) == .z80) 0xffff else 0xffffff);
     }
 }
 
@@ -211,11 +207,6 @@ export fn code_back(cpu: c_int, addr: u32, n: c_int) u32 {
         at = prev;
     }
     return at;
-}
-
-export fn cpu_eval(text: [*:0]const u8, out: *u32) bool {
-    out.* = debug.expr.eval(std.mem.span(text)) orelse return false;
-    return true;
 }
 
 // `name+$12`, or the address when no symbol is close

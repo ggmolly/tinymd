@@ -18,8 +18,10 @@ void changed();
 void label(const char *name);
 // a labelled switch between two words
 void choice(const char *name, bool *v, const char *off, const char *on);
-// one number in the code font
-void hex(const char *fmt, Uint32 v);
+// keeps the next item on the line while its width fits
+void flow(float width, float gap = ImGui::GetStyle().ItemSpacing.x);
+// text in the code font
+void mono_text(const char *fmt, ...) IM_FMTARGS(1);
 // a texture drawn with hard pixel edges
 void pixels(SDL_Texture *tex, ImVec2 size, ImVec2 uv = ImVec2(1, 1), ImVec2 from = ImVec2());
 

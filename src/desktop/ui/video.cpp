@@ -1,15 +1,7 @@
 // video panels
 #include "kit.h"
-#include <stdio.h>
-#include <string.h>
 
 static const char *const layers[] = { "Plane A", "Plane B", "Window", "Sprites" };
-
-// stays on the line when the next item fits
-static void flow(float next) {
-    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + next < right) ImGui::SameLine();
-}
 
 static float box(const char *name) { return ImGui::CalcTextSize(name).x + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x; }
 
@@ -32,7 +24,7 @@ static void word(const char *text, bool on) {
 
 static bool link(const char *fmt, Uint32 v) {
     char text[16];
-    snprintf(text, sizeof text, fmt, v);
+    SDL_snprintf(text, sizeof text, fmt, v);
     ImGui::PushFont(mono, 0);
     ImGui::PushStyleColor(ImGuiCol_TextLink, IM_COL32_WHITE);
     const bool hit = ImGui::TextLink(text);
@@ -67,7 +59,7 @@ static void outline(ImVec2 a, ImVec2 b, const ImVec4 &color = orchid) {
 // first row of a table, names end with a 0
 static void headers(const char *names) {
     ImGui::TableSetupScrollFreeze(0, 1);
-    for (; *names; names += strlen(names) + 1) ImGui::TableSetupColumn(names);
+    for (; *names; names += SDL_strlen(names) + 1) ImGui::TableSetupColumn(names);
     ImGui::TableHeadersRow();
 }
 
@@ -106,10 +98,10 @@ void video_tiles() {
             crop(tex, ImVec2(col * 8.f, row * 8.f), ImVec2(8, 8), ImVec2(em(6), em(6)));
             ImGui::SameLine();
             ImGui::BeginGroup();
-            ImGui::TextColored(dim, "Tile"); ImGui::SameLine(em(4)); hex("$%03X", tile);
-            ImGui::TextColored(dim, "At"); ImGui::SameLine(em(4)); hex("$%04X", tile * 32);
+            ImGui::TextColored(dim, "Tile"); ImGui::SameLine(em(4)); mono_text("$%03X", tile);
+            ImGui::TextColored(dim, "At"); ImGui::SameLine(em(4)); mono_text("$%04X", tile * 32);
             const int uses[] = { u.layer[0], u.layer[1], u.layer[2], u.sprites };
-            for (int i = 0; i < 4; i++) if (uses[i]) { ImGui::TextColored(dim, "%s", layers[i]); ImGui::SameLine(em(4)); hex("%d", uses[i]); }
+            for (int i = 0; i < 4; i++) if (uses[i]) { ImGui::TextColored(dim, "%s", layers[i]); ImGui::SameLine(em(4)); mono_text("%d", uses[i]); }
             if (!(uses[0] + uses[1] + uses[2] + uses[3])) ImGui::TextColored(dim, "Not used");
             ImGui::EndGroup();
             ImGui::EndTooltip();
@@ -176,7 +168,7 @@ void video_palettes() {
         ImGui::Dummy(ImVec2(step * 2 + 2, step));
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        hex("#%06X", (c & 0xff) << 16 | (c & 0xff00) | (c >> 16 & 0xff));
+        mono_text("#%06X", (c & 0xff) << 16 | (c & 0xff00) | (c >> 16 & 0xff));
     }
 }
 
@@ -211,10 +203,10 @@ void video_planes() {
             crop(tex, ImVec2(col * 8.f, row * (float)pl.tile_h), ImVec2(8, pl.tile_h), ImVec2(em(6), em(6) * pl.tile_h / 8));
             ImGui::SameLine();
             ImGui::BeginGroup();
-            ImGui::TextColored(dim, "Cell"); ImGui::SameLine(em(4)); hex("%d", col); ImGui::SameLine(); hex("%d", row);
-            ImGui::TextColored(dim, "At"); ImGui::SameLine(em(4)); hex("$%04X", c.addr); ImGui::SameLine(); hex("= $%04X", c.word);
-            ImGui::TextColored(dim, "Tile"); ImGui::SameLine(em(4)); hex("$%03X", c.word & 0x7ff);
-            ImGui::TextColored(dim, "Palette"); ImGui::SameLine(em(4)); hex("%d", c.word >> 13 & 3);
+            ImGui::TextColored(dim, "Cell"); ImGui::SameLine(em(4)); mono_text("%d", col); ImGui::SameLine(); mono_text("%d", row);
+            ImGui::TextColored(dim, "At"); ImGui::SameLine(em(4)); mono_text("$%04X", c.addr); ImGui::SameLine(); mono_text("= $%04X", c.word);
+            ImGui::TextColored(dim, "Tile"); ImGui::SameLine(em(4)); mono_text("$%03X", c.word & 0x7ff);
+            ImGui::TextColored(dim, "Palette"); ImGui::SameLine(em(4)); mono_text("%d", c.word >> 13 & 3);
             ImGui::TextColored(dim, "Priority"); ImGui::SameLine(em(4)); ImGui::TextUnformatted(c.word & 0x8000 ? "High" : "Low");
             ImGui::TextColored(dim, "Flip"); ImGui::SameLine(em(4));
             ImGui::TextUnformatted(&"None\0      Horizontal\0Vertical\0  Both"[(c.word >> 11 & 3) * 11]);
@@ -306,13 +298,13 @@ void video_sprites() {
         crop(tex, ImVec2(i % 10 * 32.f, i / 10 * 64.f), ImVec2(e.w * 8.f, eh), ImVec2(e.w * 8.f, eh) * k);
         ImGui::SetCursorPos(at);
         ImGui::Dummy(ImVec2(row, row));
-        ImGui::TableNextColumn(); hex("%2d", e.index);
-        ImGui::TableNextColumn(); hex("%4d", (Uint32)e.x); ImGui::SameLine(0, em(.4f)); hex("%4d", (Uint32)e.y);
-        ImGui::TableNextColumn(); hex("%d", e.w); ImGui::SameLine(0, 0); hex("x%d", e.h);
+        ImGui::TableNextColumn(); mono_text("%2d", e.index);
+        ImGui::TableNextColumn(); mono_text("%4d", (Uint32)e.x); ImGui::SameLine(0, em(.4f)); mono_text("%4d", (Uint32)e.y);
+        ImGui::TableNextColumn(); mono_text("%d", e.w); ImGui::SameLine(0, 0); mono_text("x%d", e.h);
         ImGui::TableNextColumn(); const int tile = v.tall ? (e.word & 0x3ff) * 2 : e.word & 0x7ff;
         if (link("$%03X", tile)) show_memory(SPACE_VRAM, tile * 32);
-        ImGui::TableNextColumn(); hex("%d", e.word >> 13 & 3); ImGui::SameLine(); if (e.word & 0x8000) { ImGui::TextUnformatted("High"); ImGui::SameLine(); } ImGui::TextUnformatted(flips[e.word >> 11 & 3]);
-        ImGui::TableNextColumn(); hex("%2d", e.link);
+        ImGui::TableNextColumn(); mono_text("%d", e.word >> 13 & 3); ImGui::SameLine(); if (e.word & 0x8000) { ImGui::TextUnformatted("High"); ImGui::SameLine(); } ImGui::TextUnformatted(flips[e.word >> 11 & 3]);
+        ImGui::TableNextColumn(); mono_text("%2d", e.link);
         ImGui::PopID();
     }
     ImGui::EndTable();
@@ -388,7 +380,7 @@ static void registers(const Video &v) {
         case 18: ImGui::Text("%s row %d", r[18] & 0x80 ? "from" : "until", r[18] & 31); break;
         case 19: ImGui::Text("DMA length %d", r[20] << 8 | r[19]); break;
         case 20: ImGui::TextColored(dim, "DMA length, high byte"); break;
-        case 21: ImGui::Text("DMA source"); ImGui::SameLine(); hex("$%06X", (r[23] & 0x7f) << 17 | r[22] << 9 | r[21] << 1); break;
+        case 21: ImGui::Text("DMA source"); ImGui::SameLine(); mono_text("$%06X", (r[23] & 0x7f) << 17 | r[22] << 9 | r[21] << 1); break;
         case 22: ImGui::TextColored(dim, "DMA source, middle byte"); break;
         case 23: ImGui::TextUnformatted(r[23] >> 6 == 2 ? "Fill" : r[23] >> 6 == 3 ? "Copy" : "From the 68000 bus"); break;
         }
@@ -409,12 +401,12 @@ static void state(const Video &v) {
     }
     ImGui::EndGroup();
     label("Beam");
-    ImGui::Text("Line %d", b.line); ImGui::SameLine(); hex("slot $%02X", b.slot);
+    ImGui::Text("Line %d", b.line); ImGui::SameLine(); mono_text("slot $%02X", b.slot);
     label("HV counter");
-    hex("$%04X", b.hv);
+    mono_text("$%04X", b.hv);
     label("Status");
     ImGui::BeginGroup();
-    hex("$%03X", b.status);
+    mono_text("$%03X", b.status);
     static const char *const flags[] = { "PAL", "DMA", "H blank", "V blank", "odd field", "collision", "overflow", "V interrupt", "FIFO full", "FIFO empty" };
     for (int i = 9; i >= 0; i--) word(flags[i], b.status >> i & 1);
     ImGui::EndGroup();
@@ -433,13 +425,13 @@ static void state(const Video &v) {
     label("FIFO");
     ImGui::BeginGroup();
     ImGui::Text("%d of 4", b.fifo);
-    for (int i = 0; i < b.fifo; i++) { hex("$%04X", b.word[i].addr); ImGui::SameLine(); hex("= $%04X", b.word[i].value); }
+    for (int i = 0; i < b.fifo; i++) { mono_text("$%04X", b.word[i].addr); ImGui::SameLine(); mono_text("= $%04X", b.word[i].value); }
     ImGui::EndGroup();
     label("DMA");
     ImGui::BeginGroup();
     const int mode = r[23] >> 6, length = r[20] << 8 | r[19];
     ImGui::Text("%s, %s", mode == 2 ? "Fill" : mode == 3 ? "Copy" : "From the 68000", b.dma ? "running" : r[1] & 0x10 ? "idle" : "disabled");
-    ImGui::Text("Length"); ImGui::SameLine(); hex("$%04X", length);
+    ImGui::Text("Length"); ImGui::SameLine(); mono_text("$%04X", length);
     if (mode != 2) {
         ImGui::Text("Source");
         ImGui::SameLine();
@@ -467,12 +459,12 @@ static void scroll(const Video &v) {
             while (clip.Step()) for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
                 ImGui::PushID(i);
                 ImGui::TableNextColumn();
-                hex("%3d", side ? i * 2 : i * step);
+                mono_text("%3d", side ? i * 2 : i * step);
                 for (int b = 0; b < 2; b++) {
                     const int a = side ? (i * 2 + b) * 2 : table + i * step * 4 + b * 2;
                     ImGui::TableNextColumn();
                     ImGui::PushID(b);
-                    hex("$%03X", side ? v.vsram[a / 2] : (v.vram[a & 0xffff] << 8 | v.vram[(a + 1) & 0xffff]) & 0x3ff);
+                    mono_text("$%03X", side ? v.vsram[a / 2] : (v.vram[a & 0xffff] << 8 | v.vram[(a + 1) & 0xffff]) & 0x3ff);
                     if (ImGui::IsItemClicked()) show_memory(side ? SPACE_VSRAM : SPACE_VRAM, a);
                     ImGui::PopID();
                 }
@@ -538,17 +530,17 @@ static void event_text(const Record &e) {
     ImGui::TextColored(ImColor(colors[e.kind] | IM_COL32_A_MASK), "%s", kinds[e.kind]);
     char text[64] = "";
     switch (e.kind) {
-    case EVENT_REG: case EVENT_YM: snprintf(text, sizeof text, "$%02X = $%02X", e.addr, e.value); break;
-    case EVENT_VRAM: snprintf(text, sizeof text, "$%04X = $%02X", e.addr, e.value); break;
-    case EVENT_CRAM: snprintf(text, sizeof text, "line %d colour %d = $%03X", e.addr >> 4, e.addr & 15, e.value); break;
-    case EVENT_VSRAM: snprintf(text, sizeof text, "entry %d = $%03X", e.addr, e.value); break;
-    case EVENT_DMA: case EVENT_FILL: case EVENT_COPY: snprintf(text, sizeof text, "%d %s to $%04X", e.value ? e.value : 0x10000, e.kind == EVENT_DMA ? "words" : "bytes", e.addr & 0xffff); break;
-    case EVENT_READ: snprintf(text, sizeof text, "$%04X", e.addr & 0xffff); break;
-    case EVENT_STATUS: case EVENT_HV: snprintf(text, sizeof text, "$%04X", e.value); break;
-    case EVENT_IACK: snprintf(text, sizeof text, "level %d", e.value); break;
-    case EVENT_PSG: snprintf(text, sizeof text, "$%02X", e.value); break;
-    case EVENT_BUSREQ: snprintf(text, sizeof text, "%s", e.value ? "taken" : "released"); break;
-    case EVENT_Z80_RESET: snprintf(text, sizeof text, "%s", e.value ? "released" : "held"); break;
+    case EVENT_REG: case EVENT_YM: SDL_snprintf(text, sizeof text, "$%02X = $%02X", e.addr, e.value); break;
+    case EVENT_VRAM: SDL_snprintf(text, sizeof text, "$%04X = $%02X", e.addr, e.value); break;
+    case EVENT_CRAM: SDL_snprintf(text, sizeof text, "line %d colour %d = $%03X", e.addr >> 4, e.addr & 15, e.value); break;
+    case EVENT_VSRAM: SDL_snprintf(text, sizeof text, "entry %d = $%03X", e.addr, e.value); break;
+    case EVENT_DMA: case EVENT_FILL: case EVENT_COPY: SDL_snprintf(text, sizeof text, "%d %s to $%04X", e.value ? e.value : 0x10000, e.kind == EVENT_DMA ? "words" : "bytes", e.addr & 0xffff); break;
+    case EVENT_READ: SDL_snprintf(text, sizeof text, "$%04X", e.addr & 0xffff); break;
+    case EVENT_STATUS: case EVENT_HV: SDL_snprintf(text, sizeof text, "$%04X", e.value); break;
+    case EVENT_IACK: SDL_snprintf(text, sizeof text, "level %d", e.value); break;
+    case EVENT_PSG: SDL_snprintf(text, sizeof text, "$%02X", e.value); break;
+    case EVENT_BUSREQ: SDL_snprintf(text, sizeof text, "%s", e.value ? "taken" : "released"); break;
+    case EVENT_Z80_RESET: SDL_snprintf(text, sizeof text, "%s", e.value ? "released" : "held"); break;
     }
     ImGui::PushFont(mono, 0);
     if (*text) ImGui::TextUnformatted(text);
@@ -568,16 +560,16 @@ static void dma_list(const Events &ev, ImVec2 size) {
     while (clip.Step()) for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
         const Dma &d = *events_dma(i);
         ImGui::PushID(i);
-        ImGui::TableNextColumn(); hex("%3d", (d.start.line + ev.active) % ev.lines);
+        ImGui::TableNextColumn(); mono_text("%3d", (d.start.line + ev.active) % ev.lines);
         ImGui::TableNextColumn(); ImGui::TextUnformatted(d.start.kind == EVENT_DMA ? "68000" : d.start.kind == EVENT_FILL ? "Fill" : "Copy");
         ImGui::TableNextColumn();
         if (d.start.kind == EVENT_DMA) place(SPACE_M68K, "$%06X", d.src); else if (d.start.kind == EVENT_COPY) place(SPACE_VRAM, "$%04X", d.src);
         ImGui::TableNextColumn(); ImGui::TextUnformatted(targets[d.target]); ImGui::SameLine(em(3.6f)); ImGui::PushID("to"); place(d.target, "$%04X", d.start.addr & 0xffff); ImGui::PopID();
-        ImGui::TableNextColumn(); hex("%5d", d.len);
+        ImGui::TableNextColumn(); mono_text("%5d", d.len);
         char text[16];
         ImGui::PushFont(mono, 0);
-        ImGui::TableNextColumn(); snprintf(text, sizeof text, "%6.2f", d.time / 3420.f); ImGui::TextUnformatted(d.time ? text : "     -");
-        ImGui::TableNextColumn(); snprintf(text, sizeof text, "%6.2f", d.time > d.best ? (d.time - d.best) / 3420.f : 0.f); ImGui::TextUnformatted(d.time ? text : "     -");
+        ImGui::TableNextColumn(); SDL_snprintf(text, sizeof text, "%6.2f", d.time / 3420.f); ImGui::TextUnformatted(d.time ? text : "     -");
+        ImGui::TableNextColumn(); SDL_snprintf(text, sizeof text, "%6.2f", d.time > d.best ? (d.time - d.best) / 3420.f : 0.f); ImGui::TextUnformatted(d.time ? text : "     -");
         ImGui::PopFont();
         ImGui::TableNextColumn(); ImGui::PushID("pc"); if (link("$%06X", d.start.pc)) show_code(SPACE_M68K, d.start.pc); ImGui::PopID();
         ImGui::PopID();
@@ -616,7 +608,7 @@ static void line_map(const Events &ev, Uint32 shown, int k, ImVec2 size) {
         const LineLoad &l = ev.load[line];
         ImGui::BeginTooltip();
         ImGui::Text("Line %d", (line + ev.active) % ev.lines);
-        if (e) { ImGui::SameLine(); hex("slot $%02X", e->slot); }
+        if (e) { ImGui::SameLine(); mono_text("slot $%02X", e->slot); }
         ImGui::TextColored(dim, "%d of %d writes, %d bytes", l.used, l.room, l.bytes);
         if (e) {
             event_text(*e);
@@ -648,8 +640,8 @@ void video_lines() {
     zoom(&k);
     char text[64];
     check("DMA list", &list);
-    if (!ev.n) snprintf(text, sizeof text, "Run the game to record a frame");
-    else snprintf(text, sizeof text, "%u bytes, DMA %.1f lines, %.1f wasted", bytes, time / 3420.f, waste / 3420.f);
+    if (!ev.n) SDL_snprintf(text, sizeof text, "Run the game to record a frame");
+    else SDL_snprintf(text, sizeof text, "%u bytes, DMA %.1f lines, %.1f wasted", bytes, time / 3420.f, waste / 3420.f);
     flow(ImGui::CalcTextSize(text).x);
     ImGui::TextColored(dim, "%s", text);
     const ImVec2 room = ImGui::GetContentRegionAvail();

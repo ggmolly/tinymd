@@ -17,10 +17,6 @@ pub fn peek8(addr: u32) ?u8 {
     return if (debug.md.byteAt(addr)) |b| b.* else null;
 }
 
-pub fn peek16(addr: u32) ?u16 {
-    return @as(u16, peek8(addr) orelse return null) << 8 | (peek8(addr +% 1) orelse return null);
-}
-
 pub fn peekZ80(addr: u16) ?u8 {
     const sub = &debug.md.sub;
     if (addr < 0x4000) return sub.ram[addr & 0x1fff];
@@ -117,7 +113,7 @@ fn sizeOf(s: []const u8) ?u8 {
     };
 }
 
-fn peek(addr: u32, size: u8) ?u32 {
+pub fn peek(addr: u32, size: u8) ?u32 {
     var v: u32 = 0;
     for (0..size) |i| v = v << 8 | (peek8(addr +% @as(u32, @intCast(i))) orelse return null);
     return v;

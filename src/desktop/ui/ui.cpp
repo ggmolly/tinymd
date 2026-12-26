@@ -112,10 +112,17 @@ void ui_open() {
 
 void changed() { dirty = true; }
 
-void hex(const char *fmt, Uint32 v) {
+void flow(float width, float gap) {
+    if (ImGui::GetItemRectMax().x + gap + width <= ImGui::GetCurrentWindow()->WorkRect.Max.x) ImGui::SameLine(0, gap);
+}
+
+void mono_text(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
     ImGui::PushFont(mono, 0);
-    ImGui::Text(fmt, v);
+    ImGui::TextV(fmt, args);
     ImGui::PopFont();
+    va_end(args);
 }
 
 void label(const char *name) {

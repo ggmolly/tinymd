@@ -450,10 +450,6 @@ export fn controls_grab(on: bool) void {
     app.notice("{s} takes the {s} back", .{ c.SDL_GetKeyName(c.SDL_GetKeyFromScancode(cfg.grab, 0, false)), if (controls_typing()) "keyboard" else "mouse" });
 }
 
-export fn controls_grabbed() bool {
-    return grabbed;
-}
-
 export fn controls_typing() bool {
     return grabbed and plugged(&.{ .keyboard, .piano, .xband });
 }

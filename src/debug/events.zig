@@ -39,7 +39,6 @@ pub const Line = extern struct {
     used: u16, // slots that carried a write
     room: u16, // slots the line has for them
     bytes: u16,
-    off: bool, // the display was off in a part of the picture
 };
 
 // a display setting that lasts from one time of the frame to another
@@ -210,7 +209,7 @@ pub const View = struct {
     }
 
     pub fn load(v: *const View, out: []Line) void {
-        @memset(out, .{ .used = 0, .room = 0, .bytes = 0, .off = false });
+        @memset(out, .{ .used = 0, .room = 0, .bytes = 0 });
         const blank = v.lines - v.active;
         var part: u32 = 0; // room of the current line, in slots * mclk
         var it = v.spans();
@@ -219,10 +218,8 @@ pub const View = struct {
             while (t < s.to) {
                 const line = t / line_mclk;
                 const end = @min(s.to, (line + 1) * line_mclk);
-                const picture = line >= blank;
                 // sprites of the first line are read during the line before it
                 part += (end - t) * rate(s.wide, s.show and line + 1 >= blank);
-                if (picture and !s.show) out[line].off = true;
                 if (end % line_mclk == 0) {
                     out[line].room = @intCast((part + line_mclk / 2) / line_mclk);
                     part = 0;
@@ -367,7 +364,6 @@ test "a small game leaves its events at the right line and slot" {
     var used: u32 = 0;
     var sent: u32 = 0;
     for (S.lines[0..v.lines]) |l| {
-        try std.testing.expect(!l.off);
         used += l.used;
         sent += l.bytes;
     }
@@ -402,6 +398,5 @@ test "slots and spans" {
     v.load(&lines);
     try std.testing.expectEqual(18, lines[99].room);
     try std.testing.expectEqual(204, lines[100].room);
-    try std.testing.expect(lines[100].off and !lines[99].off and !lines[101].off);
     try std.testing.expectEqual(18, lines[101].room);
 }

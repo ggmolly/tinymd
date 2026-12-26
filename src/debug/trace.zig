@@ -16,7 +16,7 @@ pub fn wants() debug.Want {
 }
 
 pub fn word(a: u32) u16 {
-    return expr.peek16(a) orelse 0;
+    return @truncate(expr.peek(a, 2) orelse 0);
 }
 
 pub fn byte(a: u16) u8 {

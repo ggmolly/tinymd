@@ -37,6 +37,5 @@ void controls_bind(Uint8 *list, int i, Uint8 code);
 void controls_reset(int player);
 void controls_record(int player, int macro); // a negative player ends it
 void controls_grab(bool on);
-bool controls_grabbed(void);
 bool controls_typing(void); // the keyboard belongs to the game
 bool controls_aim(SDL_FPoint *at); // where the gun without a pointer aims in the window

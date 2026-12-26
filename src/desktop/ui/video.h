@@ -47,7 +47,7 @@ enum {
 // same layouts as src/debug/events.zig, lines count from the start of the vertical blank
 typedef struct { Uint8 kind, by; bool wide; Uint8 slot; Uint16 line, value; Uint32 addr, pc; } Record;
 typedef struct { Record start; Uint32 src, len; Uint8 target; Uint32 time, best; } Dma;
-typedef struct { Uint16 used, room, bytes; bool off; } LineLoad;
+typedef struct { Uint16 used, room, bytes; } LineLoad;
 typedef struct {
     int lines, active, n, dmas;
     int beam; // of a paused game, -1 while it runs

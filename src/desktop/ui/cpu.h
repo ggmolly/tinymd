@@ -41,7 +41,6 @@ Uint32 cpu_pc(int cpu);
 
 void code_lines(int cpu, Uint32 addr, CodeLine *out, int n);
 Uint32 code_back(int cpu, Uint32 addr, int n); // address n lines earlier
-bool cpu_eval(const char *text, Uint32 *out);
 
 bool break_add(int space, int kind, Uint32 lo, Uint32 hi);
 void break_toggle(int cpu, Uint32 addr);

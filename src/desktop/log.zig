@@ -171,7 +171,8 @@ export fn log_copy() void {
     for (0..n) |i| {
         const l = log_line(@intCast(i));
         w.print("{d}\t{s}${X:0>6}", .{ l.frame, if (l.z80) "z80 " else "", l.pc }) catch unreachable;
-        if (l.name) |name| w.print(" {s}+${X}", .{ std.mem.span(name), l.offset }) catch unreachable;
+        if (l.name) |name| w.print(" {s}", .{std.mem.span(name)}) catch unreachable;
+        if (l.offset != 0) w.print("+${X}", .{l.offset}) catch unreachable;
         w.print("\t{s}", .{std.mem.span(l.text)}) catch unreachable;
         if (l.count > 1) w.print(" x{d}", .{l.count}) catch unreachable;
         w.writeByte('\n') catch unreachable;

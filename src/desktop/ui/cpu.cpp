@@ -40,12 +40,6 @@ static bool empty() {
     return !shell.rom;
 }
 
-// keeps items on one line while they fit
-static void flow(float width) {
-    const ImGuiWindow *w = ImGui::GetCurrentWindow();
-    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= w->WorkRect.Max.x) ImGui::SameLine();
-}
-
 static bool tool(const char *name, const char *tip) {
     flow(ImGui::CalcTextSize(name).x + 2 * ImGui::GetStyle().FramePadding.x);
     const bool hit = ImGui::Button(name);
@@ -56,7 +50,7 @@ static bool tool(const char *name, const char *tip) {
 // a text box for an address, a symbol or an expression, true when a new one was typed
 static bool address(const char *id, const char *hint, char *text, size_t size, Uint32 *out) {
     const bool enter = ImGui::InputTextWithHint(id, hint, text, size, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-    return enter && cpu_eval(text, out);
+    return enter && mem_number(text, out);
 }
 
 static void toolbar(int cpu) {
@@ -306,7 +300,7 @@ static void edit(Break &b) {
     ImGui::InputTextWithHint("##if", "d0 == $10", b.cond, sizeof b.cond);
     ImGui::PopFont();
     Uint32 ignored;
-    if (*b.cond && !ImGui::IsItemActive() && !cpu_eval(b.cond, &ignored)) {
+    if (*b.cond && !ImGui::IsItemActive() && !mem_number(b.cond, &ignored)) {
         label("");
         ImGui::TextColored(orchid, "No value, so it always stops");
     }
@@ -317,7 +311,7 @@ static void edit(Break &b) {
     ImGui::SetItemTooltip("Write it in the messages and go on");
     label("Hits");
     ImGui::AlignTextToFramePadding();
-    hex("%u", b.hits);
+    mono_text("%u", b.hits);
     ImGui::SameLine();
     if (ImGui::SmallButton("Reset")) b.hits = 0;
     if (touched) break_changed();

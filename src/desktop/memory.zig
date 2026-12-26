@@ -155,18 +155,7 @@ export fn mem_origin(mem: c_int, addr: u32) c.Origin {
 
 // "12", "-3", "$ff", "%101" as the panels print them, or any expression
 export fn mem_number(text: [*:0]const u8, out: *u32) bool {
-    const s = std.mem.trim(u8, std.mem.span(text), " ");
-    if (s.len == 0) return false;
-    const base: u8 = switch (s[0]) {
-        '$' => 16,
-        '%' => 2,
-        else => 10,
-    };
-    const v = std.fmt.parseInt(i64, if (base == 10) s else s[1..], base) catch {
-        out.* = debug.expr.eval(s) orelse return false;
-        return true;
-    };
-    out.* = std.math.cast(u32, v) orelse @bitCast(std.math.cast(i32, v) orelse return false);
+    out.* = debug.expr.eval(std.mem.span(text)) orelse return false;
     return true;
 }
 

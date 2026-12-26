@@ -1,6 +1,7 @@
 // names of the addresses of a homebrew game, from its elf file or what nm, asm68k, as and vasm write
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const real = @import("breaks.zig").real;
 
 pub const Name = struct { text: []const u8, offset: u32 };
 pub const Symbol = struct { addr: u32, text: []const u8 };
@@ -42,7 +43,7 @@ pub fn find(name: []const u8) ?u32 {
 
 // the closest symbol at or before `addr`
 pub fn nameOf(addr: u32) ?Name {
-    const a = onBus(addr);
+    const a = real(.m68k, addr);
     const n = std.sort.partitionPoint(Symbol, list, a + 1, before);
     if (n == 0 or a - list[n - 1].addr >= 0x10000) return null;
     // the first of an address is its best name
@@ -58,12 +59,6 @@ pub fn at(addr: u32) ?[]const u8 {
 
 fn before(a: u32, s: Symbol) bool {
     return s.addr < a;
-}
-
-// ram is mirrored from $E00000
-fn onBus(v: u32) u32 {
-    const a = v & 0xffffff;
-    return if (a >= 0xe00000) a | 0xff0000 else a;
 }
 
 const Loader = struct {
@@ -92,7 +87,7 @@ const Loader = struct {
         const v: u32 = @truncate(value);
         const text = try l.gpa.dupe(u8, name);
         // sizes and counts would name code, but constants above the cartridge are registers and variables
-        if (!constant or v >= 0x400000) try l.list.append(l.gpa, .{ .addr = onBus(v), .text = text });
+        if (!constant or v >= 0x400000) try l.list.append(l.gpa, .{ .addr = real(.m68k, v), .text = text });
         if (rank(name) != 2) try l.values.put(l.gpa, text, v);
     }
 

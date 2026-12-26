@@ -36,8 +36,7 @@ void log_messages() {
     if (ImGui::Button("Copy")) log_copy();
     ImGui::SameLine();
     if (ImGui::Checkbox("Pause on alert", &cfg.log.pause)) changed();
-    ImGui::SameLine();
-    if (ImGui::GetContentRegionAvail().x < em(9)) ImGui::NewLine();
+    flow(em(9));
     if (ImGui::Checkbox("Find unset RAM", &cfg.log.unset)) { changed(); log_unset(); }
 
     if (!ImGui::BeginTable("log", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_NoSavedSettings)) return;

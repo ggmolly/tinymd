@@ -23,7 +23,7 @@ fn rank(name: []const u8, size: usize) usize {
     return size;
 }
 
-fn part(data: []const u8, at: usize, len: usize) ![]const u8 {
+pub fn part(data: []const u8, at: usize, len: usize) ![]const u8 {
     if (at > data.len or len > data.len - at) return error.Damaged;
     return data[at..][0..len];
 }

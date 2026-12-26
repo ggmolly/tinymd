@@ -112,16 +112,6 @@ static void operators(const FmChannel &ch) {
     ImGui::PopFont();
 }
 
-static void mono_text(const char *fmt, ...) IM_FMTARGS(1);
-static void mono_text(const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    ImGui::PushFont(mono, 0);
-    ImGui::TextV(fmt, args);
-    ImGui::PopFont();
-    va_end(args);
-}
-
 static void hertz(float hz) { mono_text("%-4s%7.1f Hz", note(hz).s, hz); }
 
 static void fact(const char *name, const char *value) {
@@ -164,7 +154,7 @@ static void fm_common(const Fm &fm) {
     static const char *const modes[] = { "Normal", "Special", "Special, CSM", "Special" };
     listen(6);
     ImGui::AlignTextToFramePadding();
-    if (fm.dac_on) hex("$%02X", fm.dac); else ImGui::TextColored(dim, "Off");
+    if (fm.dac_on) mono_text("$%02X", fm.dac); else ImGui::TextColored(dim, "Off");
     label("LFO");
     if (fm.lfo) mono_text("%.2f Hz", fm.lfo); else ImGui::TextColored(dim, "Off");
     fm_timer("Timer A", fm.timer[0]);
