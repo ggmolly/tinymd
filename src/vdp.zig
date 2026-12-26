@@ -10,6 +10,9 @@ pub const Screen = struct { pixels: []const u32, stride: usize, width: usize, he
 
 const line_mclk = 3420;
 const border_l = 13;
+// slots before the display enable bit reaches the fetches and the pixels (from Nuked-MD)
+const slot_delay = 2;
+const pixel_delay = 8;
 const z80_int_len = 2573;
 // h40 slot lengths during hsync (hcounter 230-246), pixels run at mclk/10 for part of them
 const hsync = [17]u8{ 19, 20, 20, 20, 18, 20, 20, 20, 18, 20, 20, 20, 18, 20, 20, 20, 19 };
@@ -30,7 +33,7 @@ fn nextH(h40: bool, h: u8) u8 {
     return h +% 1;
 }
 
-const Op = enum(u4) { none, ext, refresh, prep, fetch_a, map1, map2, fetch_b, map3, compose, sprites, scan, hscroll, latch };
+const Op = enum(u4) { none, ext, refresh, fetch_a, map1, map2, fetch_b, map3, compose, attr, cell, hscroll, latch };
 
 // work done by each slot of a displayed line, [h40][hcounter] (blastem slot map)
 const ops = blk: {
@@ -44,16 +47,15 @@ const ops = blk: {
             t[m][s + 2] = .map1;
             t[m][s + 3] = .map2;
             t[m][s + 4] = .fetch_b;
+            t[m][s + 5] = .attr;
             t[m][s + 6] = .map3;
             t[m][s + 7] = .compose;
         }
         const e = 8 * cols + 1;
         t[m][e] = .ext;
         t[m][e + 1] = .ext;
-        t[m][e + 2] = .sprites;
-        t[m][e + 4] = .prep;
-        t[m][e + 5] = .prep;
-        t[m][e + 6] = .scan;
+        for (e + 2..e + 22) |h| t[m][h] = .cell;
+        for (229..256) |h| t[m][h] = .cell;
         t[m][244] = .hscroll;
         t[m][249] = .fetch_a;
         t[m][251] = .map1;
@@ -97,6 +99,7 @@ fn blankRefresh(h40: bool, h: u8) bool {
 }
 
 const Fifo = struct { cycle: u64 = 0, address: u17 = 0, value: u16 = 0, cd: u6 = 0, partial: bool = false };
+const Sprite = struct { x: u16 = 0, base: u16 = 0, step: u16 = 0, width: u8 = 1, pp: u8 = 0, flip: bool = false };
 const State = enum(u2) { active, inactive, preparing };
 
 pub const Vdp = struct {
@@ -139,7 +142,6 @@ pub const Vdp = struct {
     dbg: u3 = 0,
     ovf: bool = false,
     collide: bool = false,
-    dot_ovf: bool = false,
 
     win_h: u8 = 0,
     win_v: u8 = 0,
@@ -158,11 +160,19 @@ pub const Vdp = struct {
     line: [320]u8 = @splat(0),
     spr: [20][2]u8 = @splat(@splat(0)),
     nspr: u8 = 0,
+    link: u8 = 0, // next sprite to scan, 80 and up ends the list
+    pop: u8 = 0, // places of the found list already shifted out
+    attrs: [20]Sprite = @splat(.{}),
+    drawn: Sprite = .{},
+    cur: u8 = 0,
+    cx: u8 = 0,
+    masked: bool = false,
+    can_mask: bool = false,
 
     out: u32 = 0,
     row: ?u16 = null, // next framebuffer row, counted from the top border like the hardware
     out_on: bool = false,
-    show: bool = false,
+    on: u16 = 0, // display enable of the last 16 slots
 
     pub fn init(v: *Vdp, pal: bool) void {
         v.pal = pal;
@@ -294,29 +304,40 @@ pub const Vdp = struct {
                 debug.event(.vint, 0, 0);
             } else if (h == 1) v.field = v.interlace() and !v.field;
         }
+        v.on = v.on << 1 | @intFromBool(v.state != .inactive and v.regs[1] & 0x40 != 0);
         if (h == 6) v.startRow();
+        const e: u8 = if (wide) 163 else 131;
+        if (h == e) {
+            v.cur = 0;
+            v.cx = 0;
+            v.masked = false;
+        }
         if (v.out_on) v.output(h, wide);
         var no_dma = false;
-        if (v.state != .inactive and v.regs[1] & 0x40 != 0) switch (ops[@intFromBool(wide)][h]) {
-            .none => {},
-            .ext => v.external(),
-            .refresh => no_dma = true,
-            .prep => if (v.state == .preparing) v.external(),
-            .fetch_a => v.fetch(colOf(h), 0),
-            .map1 => v.renderMap(v.col1, &v.tmp_a, v.off_a),
-            .map2 => v.renderMap(v.col2, &v.tmp_a, v.off_a +% 8),
-            .fetch_b => v.fetch(colOf(h), 1),
-            .map3 => v.renderMap(v.col1, &v.tmp_b, v.off_b),
-            .compose => v.compose(colOf(h)),
-            .sprites => v.sprites(),
-            .scan => v.scan(),
-            .hscroll => v.hscroll(),
-            .latch => {
-                if (v.regs[11] & 4 == 0) v.vlatch = v.vsram[0..2].*;
-                v.external();
-            },
+        if (v.on >> slot_delay & 1 != 0) {
+            const op = ops[@intFromBool(wide)][h];
+            if (h >= e + 6 and op != .ext and op != .latch) v.scan();
+            switch (op) {
+                .none => {},
+                .ext => v.external(),
+                .refresh => no_dma = true,
+                .fetch_a => v.fetch(colOf(h), 0),
+                .map1 => v.renderMap(v.col1, &v.tmp_a, v.off_a),
+                .map2 => v.renderMap(v.col2, &v.tmp_a, v.off_a +% 8),
+                .fetch_b => v.fetch(colOf(h), 1),
+                .map3 => v.renderMap(v.col1, &v.tmp_b, v.off_b),
+                .compose => v.compose(colOf(h)),
+                .attr => v.attr(),
+                .cell => v.cell(),
+                .hscroll => v.hscroll(),
+                .latch => {
+                    if (v.regs[11] & 4 == 0) v.vlatch = v.vsram[0..2].*;
+                    v.external();
+                },
+            }
         } else {
-            if (h == @as(u8, if (wide) 163 else 131)) @memset(&v.line, 0);
+            // a blanked slot still shifts the list of found sprites
+            if (h < 128 and h & 1 == 0) v.pop += 1;
             if (!wide and h == 243 and v.regs[11] & 4 == 0) v.vlatch = v.vsram[0..2].*;
             if (!blankRefresh(wide, h)) v.external();
             no_dma = blankRefresh(wide, h) or blankRefresh(wide, h -% 1);
@@ -333,6 +354,9 @@ pub const Vdp = struct {
 
     fn advanceLine(v: *Vdp) void {
         const was_inactive = v.state == .inactive;
+        v.nspr = 0;
+        v.link = 0;
+        v.pop = 0;
         // ntsc v30 never jumps: a 512 line frame that rolls on a tv (nemesis hv-counter-progression)
         const j: [2]u16 = if (v.regs[1] & 8 != 0)
             (if (v.pal) .{ 0x10b, 0x1d2 } else .{ 0x200, 0 })
@@ -366,14 +390,13 @@ pub const Vdp = struct {
         const r = v.row orelse return;
         v.out_on = true;
         v.out = @as(u32, if (v.interlace()) r * 2 + @intFromBool(v.field) else r) * max_w;
-        v.show = v.state != .inactive;
     }
 
     // two pixels per slot through the current palette, so cram changes land on the right pixel
     fn output(v: *Vdp, h: u8, wide: bool) void {
         const w: u16 = if (wide) 347 else 283;
         const p = @as(u16, h -% 6) * 2;
-        const show = v.show and v.regs[1] & 0x40 != 0;
+        const show = v.on >> pixel_delay & 1 != 0;
         // a layer forced by the debug register hides the backdrop, borders included
         const bg = if (v.dbg & 6 != 0) 0 else v.regs[7] & 0x3f;
         inline for (0..2) |i| if (p + i < w) {
@@ -735,6 +758,7 @@ pub const Vdp = struct {
 
     fn compose(v: *Vdp, col: u8) void {
         if (v.state == .preparing) {
+            @memset(&v.line, 0);
             if (col == 0) @memset(v.comp[0..border_l], 0) else @memset(v.comp[border_l + @as(usize, col - 2) * 8 ..][0..16], 0);
             return;
         }
@@ -754,6 +778,7 @@ pub const Vdp = struct {
                 const a = seen(if (v.window) 4 else 1, if (v.window) v.tmp_a[v.off_a +% k] else if (v.window_edge) v.tmp_a[v.off_a +% ((k -% fa) & 15)] else v.tmp_a[v.off_a -% fa +% k]);
                 const b = seen(2, v.tmp_b[v.off_b -% fb +% k]);
                 const s = seen(8, v.line[x + i]);
+                v.line[x + i] = 0;
                 v.comp[border_l + x + i] = if (masked and i < 8) (if (sh) 0x40 else 0) else if (v.dbg == 0) mix(sh, s, a, b, bg) else v.debugMix(sh, s, a, b, bg);
             }
         }
@@ -803,86 +828,92 @@ pub const Vdp = struct {
         return if (v.dbl()) (l * 2 + @intFromBool(v.field) + 256) & 0x3ff else (l + 128) & 0x1ff;
     }
 
-    // sprite attribute scan for the next line, from the sat cache
+    fn perLine(v: *const Vdp) u8 {
+        return if (v.h40()) 20 else 16;
+    }
+
+    // one slot looks for the next line's sprites in two entries of the sat cache
     fn scan(v: *Vdp) void {
         const d = v.dbl();
         const ymask: u16 = if (d) 0x3ff else 0x1ff;
-        const hmul: u16 = if (d) 16 else 8;
         const line = v.spriteLine();
-        const per_line: u8 = if (v.h40()) 20 else 16;
-        const total: u8 = if (v.h40()) 80 else 64;
-        v.nspr = 0;
-        var idx: u8 = 0;
-        for (0..total) |_| {
-            if (idx >= 80) break;
-            const c = @as(usize, idx) * 4;
+        for (0..2) |_| {
+            if (v.link >= 80) return;
+            const c = @as(usize, v.link) * 4;
             const y = (@as(u16, v.sat[c]) << 8 | v.sat[c + 1]) & ymask;
-            if (y <= line and line < y + ((v.sat[c + 2] & 3) + 1) * hmul) {
-                if (v.nspr == per_line) {
+            if (y <= line and line < y + (@as(u16, v.sat[c + 2] & 3) + 1) * @as(u16, if (d) 16 else 8)) {
+                if (v.nspr >= v.perLine()) {
                     v.ovf = true;
-                    break;
+                    v.link = 0xff;
+                    return;
                 }
-                v.spr[v.nspr] = .{ idx, v.sat[c + 2] };
+                v.spr[v.nspr] = .{ v.link, v.sat[c + 2] };
                 v.nspr += 1;
             }
-            idx = v.sat[c + 3] & 0x7f;
-            if (idx == 0) break;
+            v.link = v.sat[c + 3] & 0x7f;
+            if (v.link == 0) v.link = 0xff;
         }
     }
 
-    // draw the next line's sprites into the line buffer with the 40/32 cell limit and x=0 masking
-    fn sprites(v: *Vdp) void {
-        @memset(&v.line, 0);
+    // reads the attributes of the next found sprite, the unused places of the list come out first
+    fn attr(v: *Vdp) void {
+        v.pop += 1;
+        const n = v.pop -| (v.perLine() -| v.nspr);
+        if (n == 0 or n > v.nspr) return;
+        const e = v.spr[n - 1];
         const d = v.dbl();
-        const wide = v.h40();
-        const ymask: u16 = if (d) 0x3ff else 0x1ff;
         const line = v.spriteLine();
-        var cells: u8 = if (wide) 40 else 32;
-        var masked = false;
-        // x=0 masks only after a visible sprite on this line or after a dot overflow on the previous one
-        var can_mask = v.dot_ovf;
-        v.dot_ovf = false;
-        var hit: u8 = 0;
-        draw: for (v.spr[0..v.nspr]) |e| {
-            const idx = if (wide) e[0] else e[0] & 63;
-            const att = @as(u16, @truncate(v.satBase())) +% @as(u16, idx) * 8 + 4;
-            const tile = v.vw(att);
-            const x = v.vw(att +% 2) & 0x1ff;
-            const width = (e[1] >> 2 & 3) + 1;
-            const height = @as(u16, (e[1] & 3) + 1) * @as(u16, if (d) 16 else 8);
-            const c = @as(usize, e[0]) * 4;
-            const y = (@as(u16, v.sat[c]) << 8 | v.sat[c + 1]) & ymask;
-            const r = (if (tile & 0x1000 != 0) y +% height -% 1 -% line else line -% y) & (ymask >> 4);
-            const base = (if (d) (tile & 0x3ff) << 6 else (tile & 0x7ff) << 5) +% r * 4;
-            const pp: u8 = @truncate(tile >> 9 & 0x70);
-            const flip = tile & 0x800 != 0;
-            for (0..width) |cx| {
-                if (cells == 0) {
-                    v.dot_ovf = true;
-                    break :draw;
-                }
-                cells -= 1;
-                if (x == 0) {
-                    masked = masked or can_mask;
-                    continue;
-                }
-                can_mask = true;
-                if (masked) continue;
-                const a = base +% @as(u16, @intCast(cx)) * height * 4;
-                var px: i32 = @as(i32, x) - 128 + @as(i32, @intCast(if (flip) 7 + 8 * (width - cx - 1) else cx * 8));
-                const dir: i32 = if (flip) -1 else 1;
-                for (0..8) |i| {
-                    const byte = v.vram[a +% @as(u16, @intCast(i / 2))];
-                    const p = if (i & 1 == 0) byte >> 4 else byte & 15;
-                    if (px >= 0 and px < 320) {
-                        const dst = &v.line[@intCast(px)];
-                        if (dst.* & 15 == 0) dst.* = p | pp else hit |= p;
-                    }
-                    px += dir;
-                }
-            }
+        const ymask: u16 = if (d) 0x3ff else 0x1ff;
+        const at = @as(u16, @truncate(v.satBase())) +% @as(u16, if (v.h40()) e[0] else e[0] & 63) * 8 + 4;
+        const tile = v.vw(at);
+        const height = @as(u16, (e[1] & 3) + 1) * @as(u16, if (d) 16 else 8);
+        const c = @as(usize, e[0]) * 4;
+        const y = (@as(u16, v.sat[c]) << 8 | v.sat[c + 1]) & ymask;
+        const row = (if (tile & 0x1000 != 0) y +% height -% 1 -% line else line -% y) & (ymask >> 4);
+        v.attrs[n - 1] = .{
+            .x = v.vw(at +% 2) & 0x1ff,
+            .base = (if (d) (tile & 0x3ff) << 6 else (tile & 0x7ff) << 5) +% row * 4,
+            .step = height * 4,
+            .width = (e[1] >> 2 & 3) + 1,
+            .pp = @truncate(tile >> 9 & 0x70),
+            .flip = tile & 0x800 != 0,
+        };
+    }
+
+    // one slot draws one sprite cell into the line buffer
+    fn cell(v: *Vdp) void {
+        if (v.cur == v.attrs.len) return;
+        // reading an entry only clears its x, so sprites left without cells show on the next line
+        if (v.cx == 0) {
+            v.drawn = v.attrs[v.cur];
+            v.attrs[v.cur].x = 0;
         }
-        if (hit != 0) v.collide = true;
+        const s = &v.drawn;
+        const cx = v.cx;
+        v.cx += 1;
+        if (v.cx == s.width) {
+            v.cx = 0;
+            v.cur += 1;
+        }
+        // x=0 masks only after a visible sprite, on this line or on a previous one that ran out of cells
+        if (s.x == 0) {
+            v.masked = v.masked or v.can_mask;
+            v.can_mask = false;
+            return;
+        }
+        v.can_mask = true;
+        if (v.masked) return;
+        const a = s.base +% cx * s.step;
+        const w: u16 = if (v.h40()) 320 else 256;
+        const x = s.x -% 128 +% @as(u16, if (s.flip) s.width - cx - 1 else cx) * 8;
+        for (0..8) |i| {
+            const byte = v.vram[a +% @as(u16, @intCast(i / 2))];
+            const p = if (i & 1 == 0) byte >> 4 else byte & 15;
+            const px = x +% @as(u16, @intCast(if (s.flip) 7 - i else i));
+            if (px >= w) continue;
+            const dst = &v.line[px];
+            if (dst.* & 15 == 0) dst.* = p | s.pp else if (p != 0) v.collide = true;
+        }
     }
 };
 

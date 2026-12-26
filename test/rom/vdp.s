@@ -415,6 +415,11 @@ vdptests:
 	CHECK "SPRITE 80 FRAME LIMIT", 0
 	SPR 80, 59, 0xF000, 0x40
 	CHECK "SPRITE 80 IN FRAME OVF", 0
+| the scan takes 2 sprites per slot of the hblank and stops while the display is off (kabuto's
+| hardware notes, nuked-md); the same list never reaches its 21 sprites on lines 100-107
+	bsr scancut
+	moveq #0,d1
+	CHECK "SPRITE SCAN DISPLAY OFF", 0
 | plutiedev "beware of sprite cache": y, size and link are cached and only updated by writes
 | inside the table, so moving the table to new data keeps sprite 0's cached link 0
 	SPR 1, 0, 0xF000
@@ -1068,6 +1073,28 @@ spritestatus:
 	tst.w (a6)
 	WAITV 0x80
 	moveq #0x60,d0
+	and.w (a6),d0
+	move.w #0x8104,(a6)
+	rts
+
+| display off for ~20 slots in the hblank of lines 95-110 -> d0 = overflow flag
+scancut:
+	move.w #0x8144,(a6)
+	WAITV 0xE2
+	WAITV 0x5F
+	tst.w (a6)
+	moveq #15,d7
+1:	cmpi.b #0xA8,1(a4)
+	bcs.s 1b
+	move.w #0x8104,(a6)
+	.rept 14
+	nop
+	.endr
+	move.w #0x8144,(a6)
+2:	cmpi.b #0xA8,1(a4)
+	bcc.s 2b
+	dbf d7,1b
+	moveq #0x40,d0
 	and.w (a6),d0
 	move.w #0x8104,(a6)
 	rts

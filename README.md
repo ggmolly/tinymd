@@ -69,8 +69,8 @@ git clone https://github.com/agn453/ZEXALL refs/tests/zexall
 git clone https://github.com/nukeykt/Nuked-MD refs/emu/Nuked-MD
 ```
 
-After `zig build rom`, `headless` runs the test ROMs without a window: 232 hardware tests, then scenes compared with the
-pictures of BlastEm and Genesis Plus GX:
+After `zig build rom`, `headless` runs the test ROMs without a window: 233 hardware tests, then scenes compared with the
+pictures of BlastEm, Genesis Plus GX and Nuked-MD:
 
 ```sh
 zig build headless -- zig-out/tinymd-test.bin 3000
