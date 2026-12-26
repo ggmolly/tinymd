@@ -3,7 +3,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("c");
 
-const Kind = enum { u8, u16, u32, i8, text };
+const Kind = enum { bool, u8, u16, u32, i8, text };
 const Leaf = struct { name: []const u8, offset: usize, kind: Kind, n: usize = 1 };
 
 const leaves = blk: {
@@ -27,7 +27,8 @@ fn leavesOf(comptime T: type, comptime name: []const u8, comptime offset: usize)
             return out;
         },
         else => return &.{.{ .name = name, .offset = offset, .kind = switch (T) {
-            bool, u8 => .u8,
+            bool => .bool,
+            u8 => .u8,
             u16 => .u16,
             u32 => .u32,
             i8 => .i8,
@@ -61,6 +62,7 @@ fn parse(text: []const u8, out: *c.Settings) void {
             for (0..l.n) |i| {
                 const v = std.fmt.parseInt(i64, words.next() orelse break, 10) catch break;
                 switch (l.kind) {
+                    .bool => at[i] = @intFromBool(v != 0),
                     .u8, .i8 => at[i] = @truncate(@as(u64, @bitCast(v))),
                     .u16 => std.mem.writeInt(u16, at[i * 2 ..][0..2], @truncate(@as(u64, @bitCast(v))), .native),
                     .u32 => std.mem.writeInt(u32, at[i * 4 ..][0..4], @truncate(@as(u64, @bitCast(v))), .native),
@@ -88,7 +90,7 @@ fn print(w: *std.Io.Writer, in: *const c.Settings) !void {
         if (l.kind == .text and (at[0] == 0 or std.mem.indexOfScalar(u8, std.mem.sliceTo(at, 0), '\n') != null)) continue;
         try w.writeAll(l.name);
         if (l.kind == .text) try w.print(" {s}", .{std.mem.sliceTo(at, 0)}) else for (0..l.n) |i| switch (l.kind) {
-            .u8 => try w.print(" {d}", .{at[i]}),
+            .bool, .u8 => try w.print(" {d}", .{at[i]}),
             .i8 => try w.print(" {d}", .{@as(i8, @bitCast(at[i]))}),
             .u16 => try w.print(" {d}", .{std.mem.readInt(u16, at[i * 2 ..][0..2], .native)}),
             .u32 => try w.print(" {d}", .{std.mem.readInt(u32, at[i * 4 ..][0..4], .native)}),

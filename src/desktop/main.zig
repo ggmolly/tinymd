@@ -58,6 +58,14 @@ pub fn main(init: std.process.Init.Minimal) !void {
     cfg.play = play.defaults;
     cfg.sound = sound.defaults;
     settings.load(cfg_path[0..1023 :0], cfg);
+    // a file edited by hand must not bring what the interface can't set
+    cfg.volume = @min(cfg.volume, 10);
+    for (&cfg.controls.players) |*p| p.gamepad = @min(p.gamepad, 8);
+    cfg.play.ahead = @min(cfg.play.ahead, 4);
+    cfg.play.rewind = @min(cfg.play.rewind, 256);
+    cfg.sound.fm = @min(cfg.sound.fm, 200);
+    cfg.sound.psg = @min(cfg.sound.psg, 200);
+    for (&cfg.sound.eq) |*db| db.* = std.math.clamp(db.*, -12, 12);
     core.debug.md = md;
 
     // nvidia's opengl shows nothing when video memory is nearly full, and vulkan with vsync hangs while the window is hidden
