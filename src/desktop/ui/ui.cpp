@@ -277,7 +277,8 @@ static void show_dialog() {
     static const struct { const char *name; float width; void (*body)(); } list[] = { {}, { "Settings", 24, settings }, { "Controls", 28, controls }, { "Save states", 40, states } };
     static Dialog shown;
     if (shown != dialog) {
-        if (shown != closed) ImGui::ClosePopupToLevel(0, true);
+        // imgui already closed it when the cross was clicked
+        if (shown != closed && GImGui->OpenPopupStack.Size) ImGui::ClosePopupToLevel(0, true);
         if (dialog != closed) ImGui::OpenPopup(list[dialog].name);
         controls_stop();
         shown = dialog;
