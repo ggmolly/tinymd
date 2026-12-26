@@ -93,9 +93,8 @@ fn dropReplaced() void {
 
 // keeps the file of the current slot in memory
 fn keep(path: [:0]const u8, kind: u8) void {
-    const data = load(path) orelse return;
     dropReplaced();
-    replaced = data;
+    replaced = load(path) orelse return;
     replaced_slot = cfg.slot;
     state_can_restore = kind;
 }
