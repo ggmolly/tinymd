@@ -57,6 +57,8 @@
     #pad { position: fixed; inset: 0; grid-template: 'mid .' 1fr 'dpad abc' / auto auto; padding-top: calc(env(safe-area-inset-top) + 12px); }
     #mid { align-self: start; }
     .on.touch #view { margin-top: 0; }
+    #pad.idle { opacity: 0; transition: opacity .5s 3s; }
+    @starting-style { #pad.idle { opacity: 1; } }
   }
 </style>
 </head>
@@ -303,6 +305,7 @@ function press() {
   if (bits & ~touched) navigator.vibrate?.(8);
   if (bits !== touched) for (const el of [...arrows, ...buttons]) el.classList.toggle('held', bits >> el.dataset.bit & 1);
   touched = bits;
+  pad.classList.toggle('idle', !fingers.size);
 }
 function release() { fingers.clear(); press(); }
 function touchMode(on) {
