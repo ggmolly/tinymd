@@ -8,12 +8,13 @@
 
 ## Features
 
-- **Small**: about 1.5 MB on Linux with the system's SDL3, 2.8 MB on Windows with SDL3 built in, 58 KB of WebAssembly.
+- **Small**: about 0.7 MB on Linux with the system's SDL3, 1.9 MB on Windows with SDL3 built in, 58 KB of WebAssembly.
 - **Accurate**: passes public CPU test suites, a gate level YM2612 comparison and its own test ROMs (see [Accuracy](#accuracy)).
 - **Japanese, American and European consoles**, picked from the ROM's header or by hand.
 - **Saves**: battery saves and save states, next to the ROM on desktop and in IndexedDB on the web. The desktop player has ten slots per game with pictures, can resume a game where you left it and copies the saves to a WebDAV folder like Nextcloud (with `curl`).
 - **Time** (desktop): rewind for several minutes, play from 25% to 400%, step frame by frame, and hide the lag of a game with run-ahead.
 - **Two players** in the browser with 3 or 6-button controllers; up to eight on the desktop with multitaps, the mouse, light guns and other devices, on gamepads or the keyboard.
+- **Debugger** (desktop): step, breakpoints, trace and profiler for both processors, memory, video and sound panels, and a port for GDB.
 
 ## Usage
 
@@ -81,7 +82,7 @@ on another domain needs CORS headers.
 |---|---|
 | `zig build test-m68k` | the 68000 against [SingleStepTests](https://github.com/SingleStepTests/m68000), down to each bus access |
 | `zig build test-z80` | the Z80 against [SingleStepTests](https://github.com/SingleStepTests/z80), zexdoc and [zexall](https://github.com/agn453/ZEXALL) |
-| `zig build test-ym` | the YM2612, clock by clock, against the gate level core of [Nuked-MD](https://github.com/nukeykt/Nuked-MD) |
+| `zig build test-ym` | the YM2612 and YM3438, clock by clock, against the gate level core of [Nuked-MD](https://github.com/nukeykt/Nuked-MD) |
 | `zig build rom` | builds the two test ROMs of `test/rom/`, which also run on other emulators |
 
 The first three read their data from `refs/`, which isn't in this repository:
@@ -103,7 +104,7 @@ zig build headless -- zig-out/tinymd-render.bin scenes test/rom/render.ref
 
 ## Layout
 
-- `src/md.zig`: the console, its buses, cartridge and controllers.
+- `src/md.zig`: the console, its buses and cartridge. `src/port.zig`: the controllers.
 - `src/m68k.zig`, `src/z80.zig`, `src/vdp.zig`, `src/ym2612.zig`, `src/psg.zig`: one chip each.
 - `src/desktop/`: the desktop player, its interface in `ui/`. `src/debug/`: what its Debug menu shows.
 - `src/web.zig` and `web/index.html`: the web player.
