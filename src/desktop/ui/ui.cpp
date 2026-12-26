@@ -223,7 +223,7 @@ static void menubar() {
         }
         ImGui::EndMenu();
     }
-    if (shell.paused) {
+    if (cpu_paused() && shell.rom) {
         ImGui::SameLine(ImGui::GetWindowWidth() - em(4.8f));
         ImGui::TextColored(orchid, "Paused");
     }

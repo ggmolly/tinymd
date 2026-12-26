@@ -375,7 +375,7 @@ fn find(m: Mine) ?*debug.breaks.Break {
 }
 
 fn breakOf(m: Mine) debug.breaks.Break {
-    const lo = m.addr & 0xffffff;
+    const lo = debug.breaks.real(.m68k, m.addr);
     return switch (m.type) {
         0, 1 => .{ .lo = lo, .hi = lo, .kind = 1 },
         else => .{ .lo = lo, .hi = lo +| (@max(m.len, 1) - 1), .kind = ([_]u8{ 4, 2, 6 })[m.type - 2] },

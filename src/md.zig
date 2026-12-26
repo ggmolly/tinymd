@@ -87,6 +87,7 @@ const Sub = struct {
         defer s.clock += 3 * z80_cycle;
         const v = s.load(a);
         debug.access(.z80, a, v, 1, false, .z80);
+        if (a >= 0x8000 and a != s.cpu.pc) debug.access(.m68k, s.bank | (a & 0x7fff), v, 1, false, .z80);
         return v;
     }
     pub fn write(s: *Sub, a: u16, v: u8) void {

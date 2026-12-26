@@ -53,8 +53,9 @@ pub inline fn exec() bool {
 fn execSlow() bool {
     @branchHint(.unlikely);
     pc.m68k = md.cpu.pc -% 4;
+    if (run.exec()) return true;
     trace.exec();
-    return run.exec();
+    return false;
 }
 
 pub inline fn exception(vec: u8) void {
@@ -71,8 +72,9 @@ fn execZ80Slow() bool {
     @branchHint(.unlikely);
     pc.z80 = md.sub.cpu.pc;
     pc.in_z80 = true;
+    if (run.execZ80()) return true;
     trace.execZ80();
-    return run.execZ80();
+    return false;
 }
 
 // the 68000 goes on
