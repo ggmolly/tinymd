@@ -346,7 +346,9 @@ fn setRegister(i: usize, v: u32) void {
 // runs one instruction of the program, interrupts that come before it are played to their end
 // true when something else than the step stops the game
 fn step() bool {
-    for (debug.breaks.list[0..debug.breaks.n]) |*b| b.hits = 0;
+    for (mine[0..mine_n]) |m| if (find(m)) |b| {
+        b.hits = 0;
+    };
     const at = pc();
     const sp = md.cpu.a[7];
     const end = md.clock + 2 * 3420 * 313;
@@ -371,7 +373,7 @@ fn instruction() bool {
 fn find(m: Mine) ?*debug.breaks.Break {
     const want = breakOf(m);
     for (debug.breaks.list[0..debug.breaks.n]) |*b| {
-        if (b.space == .m68k and b.lo == want.lo and b.hi == want.hi and b.kind == want.kind and b.cond[0] == 0) return b;
+        if (b.space == .m68k and b.lo == want.lo and b.hi == want.hi and b.kind == want.kind and b.cond[0] == 0 and b.on and b.stops) return b;
     }
     return null;
 }
@@ -459,6 +461,14 @@ test "registers, memory, steps and breakpoints" {
     try ask("z0,204,2", "OK");
     try ask("z2,e0ff0010,2", "OK");
     try t.expectEqual(0, debug.breaks.n);
+    // one made in the window at the same place, which only counts
+    _ = debug.breaks.add(.{ .lo = 0x204, .hi = 0x204, .stops = false, .hits = 7 });
+    try ask("Z0,204,2", "OK");
+    try ask("s", "T05");
+    try ask("z0,204,2", "OK");
+    try t.expectEqual(1, debug.breaks.n);
+    try t.expect(!debug.breaks.list[0].stops and debug.breaks.list[0].hits >= 7);
+    debug.breaks.n = 0;
     try ask("vMustReplyEmpty", "");
     running = false;
 }
