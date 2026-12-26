@@ -25,7 +25,7 @@ void sound_settings() {
     slider("High", s.eq[2], -12, 12, "%+d dB");
     ImGui::Spacing();
     ImGui::BeginDisabled(!SDL_memcmp(&s, &sound_defaults, sizeof s));
-    if (ImGui::Button("Defaults")) { s = sound_defaults; changed(); }
+    if (ImGui::Button("Reset to default")) { s = sound_defaults; changed(); }
     ImGui::EndDisabled();
 }
 

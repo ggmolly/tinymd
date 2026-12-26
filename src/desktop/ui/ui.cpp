@@ -307,7 +307,7 @@ static void game() {
         shell.picture = { at.x, at.y, size.x, size.y };
         controls_overlay();
     } else {
-        const char *text = "Drop a ROM here";
+        const char *text = "Drop a game here";
         ImGui::PushFont(nullptr, 24);
         dl->AddText(ImFloor(p + (room - ImGui::CalcTextSize(text)) * .5f), IM_COL32_WHITE, text);
         ImGui::PopFont();

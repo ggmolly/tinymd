@@ -171,7 +171,7 @@ test "a record of an ips patch can be at the address that spells EOF" {
     try testing.expectEqual('x', out[at]);
 }
 
-test "patches for another rom and damaged ones are refused" {
+test "patches for another game and damaged ones are refused" {
     var other = sample();
     other[2000] ^= 1;
     inline for (.{ bps_file, ups_file }) |file| {

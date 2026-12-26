@@ -287,7 +287,10 @@ static void footer() {
     if (ImGui::Checkbox("Show pads in game", &cfg.controls.show)) changed();
     if (ImGui::IsWindowAppearing()) undo = -1;
     const char *text = undo == player ? "Undo reset" : "Reset to default";
-    ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - em(8.5f));
+    const float right = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - em(8.5f);
+    ImGui::SameLine();
+    // a narrow window has no room left on this line
+    if (ImGui::GetCursorPosX() <= right) ImGui::SetCursorPosX(right); else ImGui::NewLine();
     if (!ImGui::Button(text, ImVec2(em(8.5f), 0))) return;
     if (undo == player) {
         me() = old;

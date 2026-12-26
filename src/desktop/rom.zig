@@ -68,7 +68,7 @@ fn patched(path: [:0]const u8, rom: []const u8) !?[]u8 {
         };
         defer gpa.free(data);
         const game = patch.apply(gpa, rom, data) catch |e| {
-            app.notice("The {s} patch is {s}, not applied", .{ ext, if (e == error.OtherRom) "for another rom" else "damaged" });
+            app.notice("The {s} patch is {s}, not applied", .{ ext, if (e == error.OtherRom) "for another game" else "damaged" });
             return null;
         };
         app.notice("Playing with the {s} patch", .{ext});
