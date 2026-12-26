@@ -447,6 +447,9 @@ test "registers, memory, steps and breakpoints" {
     try ask("p0", "00000100");
     try ask("X200,1:p", "OK");
     try ask("M201,1:07", "OK");
+    // battery ram is saved to its file after a change
+    try ask("M200001,1:55", "OK");
+    try t.expect(md.sram_dirty);
     try ask("P11=200", "OK");
     try ask("s", "T05");
     try ask("p0", "00000007");

@@ -228,6 +228,11 @@ test "kmod registers print, time and halt" {
     md.clock += 700;
     reg(31, 0x40);
     try t.expectEqualStrings("Timer: 100 cycles", list[3].text[0..list[3].len]);
+    md.clock = 0;
+    reg(31, 0x40);
+    try t.expectEqualStrings("Timer: 0 cycles", list[4].text[0..list[4].len]);
+    for ("a\nb\x00") |ch| reg(30, ch);
+    try t.expectEqualStrings("a b", list[5].text[0..list[5].len]);
     try t.expectEqual(.none, debug.run.stopped);
     reg(29, 0);
     try t.expectEqual(.alert, debug.run.stopped);
