@@ -5,7 +5,7 @@ pub const c = @import("c");
 const debug = core.debug;
 
 pub var md: core.Md = undefined;
-pub var rom: ?[]u8 = null; // from SDL_malloc
+pub var rom: ?[]u8 = null; // from std.heap.c_allocator
 pub var stream: *c.SDL_AudioStream = undefined;
 pub export var cfg: c.Settings = std.mem.zeroes(c.Settings);
 pub export var shell: c.Shell = std.mem.zeroes(c.Shell);

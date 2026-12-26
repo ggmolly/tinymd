@@ -105,12 +105,12 @@ fn audioSpec(rate: f64) c.SDL_AudioSpec {
 
 fn load(path: [:0]const u8) void {
     if (path.len >= @sizeOf(c.Text)) return;
-    const data = rom.open(path) orelse return app.notice("This file is not a game tinymd can open", .{});
+    const data = rom.open(path) orelse return;
     // files of the old game are named after its path, so write them before changing it
     if (app.rom) |r| {
         play.leaving();
         flushSram();
-        c.SDL_free(r.ptr);
+        std.heap.c_allocator.free(r);
     }
     app.rom = data;
     app.setPath(path);

@@ -18,6 +18,9 @@
 
 Run `tinymd game.bin` or drop a ROM on the window. In the browser, drop a ROM on the page or pick one: `.bin`, `.md`, `.gen`, `.smd`, or packed in a `.zip` or `.gz`. Phones and tablets get a touch pad with 3 or 6 buttons.
 
+The desktop player also opens `.7z` archives. A patch next to `game.bin` is applied when the game opens, without changing
+the file: the first one found of `game.bps`, `game.bin.bps`, `game.ups`, `game.bin.ups`, `game.ips` and `game.bin.ips`.
+
 | Key | Action |
 |---|---|
 | Arrows | D-pad |
