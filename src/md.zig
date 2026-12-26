@@ -170,10 +170,12 @@ pub const Md = struct {
         }
         md.sram_on = rom.len <= md.sram_start;
         md.eeprom = .detect(rom);
+        @memset(md.sram[0..md.eeprom.size], 0xff);
         md.reset();
     }
 
     pub fn reset(md: *Md) void {
+        md.eeprom.on = false;
         md.sub.reset = true;
         md.sub.busreq = false;
         md.sub.cpu.reset();
@@ -355,10 +357,7 @@ pub const Md = struct {
             0xa1 => if (a & 0xffe0 == 0) md.ioWrite(a, @truncate(v), clock.*) else md.ctrlWrite(a, @truncate(v >> 8)),
             0xc0...0xdf => md.vdpWrite(a, v, clock),
             0xe0...0xff => std.mem.writeInt(u16, md.ram[a & 0xfffe ..][0..2], v, .big),
-            else => {
-                md.eepromWrite(a, v, 0xffff);
-                md.cartWrite(a | 1, @truncate(v));
-            },
+            else => md.cartWrite(a | 1, v, 0xffff),
         }
     }
 
@@ -368,15 +367,22 @@ pub const Md = struct {
             0xa1 => if (a & 0xffe0 == 0) md.ioWrite(a, v, clock.*) else md.ctrlWrite(a, v),
             0xc0...0xdf => md.vdpWrite(a, @as(u16, v) * 0x0101, clock),
             0xe0...0xff => md.ram[a & 0xffff] = v,
-            else => {
-                md.eepromWrite(a, @as(u16, v) * 0x0101, if (a & 1 == 0) 0xff00 else 0x00ff);
-                md.cartWrite(a, v);
-            },
+            else => md.cartWrite(a, @as(u16, v) * 0x0101, if (a & 1 == 0) 0xff00 else 0x00ff),
         }
     }
 
-    fn eepromWrite(md: *Md, a: u32, v: u16, mask: u16) void {
-        if (md.eeprom.size != 0 and md.eeprom.write(&md.sram, a & ~@as(u32, 1), v, mask)) md.sram_dirty = true;
+    // the byte the 68000 sees at `a`, null for registers and holes: lets the debugger look without side effects
+    pub fn byteAt(md: *Md, a: u32) ?*u8 {
+        switch (a >> 16 & 0xff) {
+            0x00...0x3f => {
+                if (md.eeprom.size == 0 and md.sramMapped(a)) return &md.sram[a & 0xffff];
+                const off = @as(u32, md.banks[a >> 19 & 7]) << 19 | (a & 0x7ffff);
+                return if (off < md.rom.len) @constCast(&md.rom[off]) else null;
+            },
+            0xa0 => return if (a & 0x7fff < 0x4000) &md.sub.ram[a & 0x1fff] else null,
+            0xe0...0xff => return &md.ram[a & 0xffff],
+            else => return null,
+        }
     }
 
     fn sramMapped(md: *const Md, a: u32) bool {
@@ -384,18 +390,26 @@ pub const Md = struct {
     }
 
     fn cartRead(md: *const Md, a: u32) u16 {
-        if (md.eeprom.size != 0) if (md.eeprom.read(a & ~@as(u32, 1), md.open_bus)) |v| return v;
-        if (md.ports.jcart and a >= 0x380000) return md.ports.readCart(&md.input);
-        if (md.sramMapped(a)) return std.mem.readInt(u16, md.sram[a & 0xfffe ..][0..2], .big);
+        const jcart = md.ports.jcart and a >= 0x380000;
+        if (md.eeprom.size != 0) {
+            const open = if (jcart) md.ports.readCart(&md.input) else md.floating();
+            if (md.eeprom.read(a & ~@as(u32, 1), open)) |v| return v;
+        } else if (md.sramMapped(a)) return std.mem.readInt(u16, md.sram[a & 0xfffe ..][0..2], .big);
+        if (jcart) return md.ports.readCart(&md.input);
         const off = @as(u32, md.banks[a >> 19]) << 19 | (a & 0x7fffe);
         return if (off + 1 < md.rom.len) std.mem.readInt(u16, md.rom[off..][0..2], .big) else md.unmapped(a);
     }
 
-    fn cartWrite(md: *Md, a: u32, v: u8) void {
-        if (md.ports.jcart and a >= 0x380000 and a < 0x400000) return md.ports.writeCart(v);
+    // `mask` covers the bytes written, a byte comes on both halves of `v`
+    fn cartWrite(md: *Md, a: u32, v: u16, mask: u16) void {
+        if (md.ports.jcart and a >= 0x380000 and a < 0x400000) return md.ports.writeCart(@truncate(v));
+        if (md.eeprom.size != 0 and a >= 0x200000 and a < 0x400000) {
+            if (md.eeprom.write(&md.sram, a & ~@as(u32, 1), v, mask)) md.sram_dirty = true;
+            return;
+        }
         if (md.sram_wp or !md.sramMapped(a) or a > 0x3fffff)
             return debug.alert(if (a > 0x3fffff) .unmapped_write else .rom_write, a);
-        md.sram[a & 0xffff] = v;
+        md.sram[a & 0xffff] = @truncate(v);
         md.sram_dirty = true;
     }
 
@@ -479,6 +493,7 @@ pub const Md = struct {
             0x30f1 => {
                 md.sram_on = v & 1 != 0 or md.rom.len <= md.sram_start;
                 md.sram_wp = v & 2 != 0; // ssf2.txt, blastem writes only when (reg & 3) == 1
+                if (md.eeprom.board != .acclaim) md.eeprom.on = v & 1 != 0;
             },
             0x30f3, 0x30f5, 0x30f7, 0x30f9, 0x30fb, 0x30fd, 0x30ff => if (md.ssf2) {
                 md.banks[(a & 0xf) >> 1] = v & 0x3f;
