@@ -199,6 +199,7 @@ pub const Md = struct {
     // the debugger can end it early, the next call goes on from there
     pub fn runFrame(md: *Md) void {
         md.mixer.n = 0;
+        md.ports.feed(&md.cfg.ports, &md.input, &md.vdp);
         const frame = md.vdp.frame;
         while (md.vdp.frame == frame) {
             if (debug.exec()) break;
@@ -245,8 +246,9 @@ pub const Md = struct {
 
     // catch up the lazy chips: vdp first so the z80 sees interrupts at their exact time
     fn sync(md: *Md) void {
-        if (md.clock >= md.vdp.next_event) md.vdp.run(md, md.clock);
+        // a gun latches the counters at the pixel it sees, before the vdp goes past it
         if (md.ports.beam != 0 and md.clock >= md.ports.beam) md.ports.seeBeam(md);
+        if (md.clock >= md.vdp.next_event) md.vdp.run(md, md.clock);
         md.sub.run(md.clock);
     }
 
@@ -405,17 +407,17 @@ pub const Md = struct {
     fn cartRead(md: *const Md, a: u32) u16 {
         const jcart = md.ports.jcart and a >= 0x380000;
         if (md.eeprom.size != 0) {
-            const open = if (jcart) md.ports.readCart(&md.input) else md.floating();
+            const open = if (jcart) md.ports.readCart(&md.input, md.clock) else md.floating();
             if (md.eeprom.read(a & ~@as(u32, 1), open)) |v| return v;
         } else if (md.sramMapped(a)) return std.mem.readInt(u16, md.sram[a & 0xfffe ..][0..2], .big);
-        if (jcart) return md.ports.readCart(&md.input);
+        if (jcart) return md.ports.readCart(&md.input, md.clock);
         const off = @as(u32, md.banks[a >> 19]) << 19 | (a & 0x7fffe);
         return if (off + 1 < md.rom.len) std.mem.readInt(u16, md.rom[off..][0..2], .big) else md.unmapped(a);
     }
 
     // `mask` covers the bytes written, a byte comes on both halves of `v`
     fn cartWrite(md: *Md, a: u32, v: u16, mask: u16) void {
-        if (md.ports.jcart and a >= 0x380000 and a < 0x400000) return md.ports.writeCart(@truncate(v));
+        if (md.ports.jcart and a >= 0x380000 and a < 0x400000) return md.ports.writeCart(&md.input, @truncate(v), md.clock);
         if (md.eeprom.size != 0 and a >= 0x200000 and a < 0x400000) {
             if (md.eeprom.write(&md.sram, a & ~@as(u32, 1), v, mask)) md.sram_dirty = true;
             return;
@@ -480,7 +482,7 @@ pub const Md = struct {
     }
 
     fn ioWrite(md: *Md, a: u32, v: u8, now: u64) void {
-        md.ports.write(&md.cfg.ports, a, v, now);
+        md.ports.write(&md.cfg.ports, &md.input, a, v, now);
     }
 
     fn ctrlRead(md: *Md, a: u32) u8 {

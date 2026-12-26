@@ -220,9 +220,23 @@ pub const Vdp = struct {
     }
 
     // a light gun saw the beam: latches the hv counter (reg 0 bit 1) and asks for interrupt 2
-    pub fn light(v: *Vdp) void {
-        if (v.regs[0] & 2 != 0) v.hv_latch = v.hv(v.cycles);
+    pub fn light(v: *Vdp, at: u64) void {
+        if (v.regs[0] & 2 != 0) v.hv_latch = v.hv(at);
         v.xint = true;
+    }
+
+    // when the beam draws the pixel `x`, `y` of the picture next
+    pub fn beamAt(v: *const Vdp, x: i16, y: i16) u64 {
+        const wide = v.h40();
+        const p = &pos[@intFromBool(wide)];
+        // the counter goes to the next line after the picture, and runs up to 0x200 above it
+        var line: i64 = v.vcounter;
+        if (line >= 0x1ca) line -= 0x200;
+        if (v.hslot > @as(u8, if (wide) 164 else 132)) line -= 1;
+        const slots: usize = @intCast(6 + @divFloor(x + border_l, 2));
+        var wait = (y - line) * line_mclk + p[slots] - p[v.hslot];
+        if (wait < 0) wait += @as(i64, if (v.pal) 313 else 262) * line_mclk;
+        return v.cycles + @as(u64, @intCast(wait));
     }
 
     // clears whatever is asserted now, not what was acknowledged (fatal rewind)
@@ -972,6 +986,18 @@ test "hv counter sequence and frame length" {
     const f = v.frame;
     v.run(&bus, 262 * 3420 * 3); // the first partial picture is not counted
     try std.testing.expectEqual(f + 2, v.frame);
+}
+
+test "the beam draws a pixel once per frame" {
+    var bus: TestBus = .{};
+    const v = testVdp();
+    // the line counter moves on before the last pixels of a line
+    for ([_][2]i16{ .{ 0, 0 }, .{ 319, 100 }, .{ 0, 100 }, .{ 319, 223 } }, [_]u16{ 0x000d, 0x65ad, 0x640d, 0xe0ad }) |pixel, hv| {
+        const at = v.beamAt(pixel[0], pixel[1]);
+        v.run(&bus, at);
+        try std.testing.expectEqual(hv, v.hv(at));
+        try std.testing.expectEqual(at + 262 * line_mclk, v.beamAt(pixel[0], pixel[1]));
+    }
 }
 
 test "68k dma rate per line, active vs blank" {

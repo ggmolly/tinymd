@@ -104,6 +104,8 @@ These files adapt code from other projects:
 |---|---|---|---|
 | `src/vdp.zig` | [BlastEm](https://www.retrodev.com/blastem/): slot map, FIFO, DMA, rendering | Michael Pavone | GPL-3.0-or-later |
 | `src/md.zig` | BlastEm: bus timing, memory refresh | Michael Pavone | GPL-3.0-or-later |
+| `src/port.zig` | BlastEm: answer times of the pads, taps and mouse | Michael Pavone | GPL-3.0-or-later |
+| `src/port.zig` | [NES_MiSTer](https://github.com/MiSTer-devel/NES_MiSTer): Miracle Piano | GreyRogue | GPL-3.0-or-later |
 | `src/ym2612.zig` | port of [Nuked-OPN2](https://github.com/nukeykt/Nuked-OPN2) | Alexey Khokholov (Nuke.YKT) | LGPL-2.1-or-later |
 | `src/ym2612.zig` | [Nuked-MD](https://github.com/nukeykt/Nuked-MD): stage timing | Nuke.YKT | GPL-2.0-or-later |
 | `src/m68k.zig` | [MAME](https://github.com/mamedev/mame): BCD arithmetic | Olivier Galibert | BSD-3-Clause |
@@ -115,9 +117,10 @@ Others gave the measurements and tests it relies on:
 
 - **Nemesis** (Roger Sanders), for his VDP and HV counter measurements on [SpritesMind](https://gendev.spritesmind.net/forum/),
   and [Exodus](https://github.com/RogerSanders/Exodus), whose hardware tests many cases of the test ROM follow.
-- **jsgroth**, for the time a Z80 access to the 68000's bus takes, measured for [jgenesis](https://github.com/jsgroth/jgenesis).
+- **jsgroth**, for the time a Z80 access to the 68000's bus takes and the pace of the mouse and XE-1AP, found for [jgenesis](https://github.com/jsgroth/jgenesis).
 - **Jorge Cwik**, for the interrupt timing of [fx68k](https://github.com/ijor/fx68k).
 - **Eke-Eke**, for the controller timing in [Genesis Plus GX](https://github.com/ekeeke/Genesis-Plus-GX).
+- **Ben Ryves**, for his study of the circuit inside the [Menacer](https://benryves.com/journal/3763156).
 - **TmEE**, for the [colour levels](https://gendev.spritesmind.net/forum/viewtopic.php?t=2188) of the VDP.
 - **David Banks**, for the [undocumented flags](https://github.com/hoglet67/Z80Decoder/wiki/Undocumented-Flags) of the Z80.
 - **Charles MacDonald**, [Plutiedev](https://plutiedev.com/), the [Mega Drive Wiki](https://md.railgun.works/),
