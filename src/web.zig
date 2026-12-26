@@ -1,4 +1,5 @@
 // c abi for web/index.html: js writes the rom into romPtr(), calls load() and start(), then frame() per video frame
+const std = @import("std");
 const core = @import("md");
 
 var md: core.Md = undefined;
@@ -17,7 +18,7 @@ export fn load(len: u32) void {
 }
 
 export fn start(region: u32, six: bool) void {
-    md.init(game, .{ .region = @fromBackingInt(@intCast(region)) });
+    md.init(game, .{ .region = std.enums.fromInt(core.Region, region) orelse .auto });
     setSix(six);
 }
 

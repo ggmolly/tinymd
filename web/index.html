@@ -113,7 +113,8 @@ for (const k of ['region', 'six', 'borders', 'fit', 'volume']) {
   $(k).value = cfg[k];
   $(k).onchange = () => {
     cfg[k] = +$(k).value;
-    localStorage.tinymd = JSON.stringify(cfg);
+    // only what was changed here: the region of an embedded player is not a setting
+    localStorage.tinymd = JSON.stringify({ ...JSON.parse(localStorage.tinymd || '{}'), [k]: cfg[k] });
     if (k === 'region' && rom) { saveSram(); start(saveRam().slice()); }
     if (k === 'six') { md.setSix(cfg.six); body.classList.toggle('six', cfg.six); }
     if (k === 'volume' && audio) audio.gain.gain.value = cfg.volume / 10;
@@ -140,7 +141,12 @@ function say(text) {
   noteTimer = setTimeout(() => $('note').textContent = '', 5000);
 }
 
-const unpack = (blob, format) => new Response(blob.stream().pipeThrough(new DecompressionStream(format))).blob();
+// stops after the biggest game, a small file can hold gigabytes
+function unpack(blob, format) {
+  let left = 16 << 20;
+  const limit = new TransformStream({ transform(part, out) { if ((left -= part.length) < 0) throw Error(); out.enqueue(part); } });
+  return new Response(blob.stream().pipeThrough(new DecompressionStream(format)).pipeThrough(limit)).blob();
+}
 
 // the first game of a zip as a file, read through the directory at its end
 async function unzip(file) {
