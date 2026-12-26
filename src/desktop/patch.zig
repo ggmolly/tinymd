@@ -86,16 +86,12 @@ fn part(rom: []const u8, at: usize, n: usize) ![]const u8 {
     return rom[at..][0..n];
 }
 
-// the same patch turns the old rom into the new one and back
 fn ups(gpa: Allocator, rom: []const u8, patch: []const u8) ![]u8 {
     const before, const after = try sums(patch);
     var r: Reader = .fixed(patch[4 .. patch.len - 12]);
     const old = try number(&r);
-    const new = try number(&r);
-    const sum = Crc32.hash(rom);
-    const forward = sum == before and rom.len == old;
-    if (!forward and (sum != after or rom.len != new)) return error.OtherRom;
-    const size = if (forward) new else old;
+    const size = try number(&r);
+    if (rom.len != old or Crc32.hash(rom) != before) return error.OtherRom;
     if (size > limit) return error.Damaged;
 
     const out = try gpa.alloc(u8, size);
@@ -112,7 +108,7 @@ fn ups(gpa: Allocator, rom: []const u8, patch: []const u8) ![]u8 {
             if (at < size) out[at] ^= v;
         }
     }
-    if (Crc32.hash(out) != if (forward) after else before) return error.Damaged;
+    if (Crc32.hash(out) != after) return error.Damaged;
     return out;
 }
 
@@ -167,7 +163,7 @@ test "patches of other programs give the new rom" {
     var longer = old ++ "the end".*;
     longer[100..104].* = "UPS!".*;
     try check(&ups_file, &old, &longer);
-    try check(&ups_file, &longer, &old);
+    try testing.expectError(error.OtherRom, apply(testing.allocator, &longer, &ups_file));
 }
 
 test "a record of an ips patch can be at the address that spells EOF" {
