@@ -81,7 +81,8 @@ fn print(w: *std.Io.Writer, in: *const c.Settings) !void {
     const base = std.mem.asBytes(in);
     for (leaves) |l| {
         const at = base[l.offset..];
-        if (l.kind == .text and at[0] == 0) continue;
+        // a line break in the name of a file would start another setting
+        if (l.kind == .text and (at[0] == 0 or std.mem.indexOfScalar(u8, std.mem.sliceTo(at, 0), '\n') != null)) continue;
         try w.writeAll(l.name);
         if (l.kind == .text) try w.print(" {s}", .{std.mem.sliceTo(at, 0)}) else for (0..l.n) |i| switch (l.kind) {
             .u8 => try w.print(" {d}", .{at[i]}),
@@ -103,7 +104,9 @@ test "every kind of field survives a round trip" {
     @memcpy(a.recent[1].s[0..9], "/a b/c.md");
     var buf: [1 << 15]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);
+    @memcpy(a.recent[2].s[0..12], "/a\nlog.gdb 1");
     try print(&w, &a);
+    a.recent[2] = std.mem.zeroes(c.Text);
     var b = std.mem.zeroes(c.Settings);
     parse(w.buffered(), &b);
     try std.testing.expectEqualSlices(u8, std.mem.asBytes(&a), std.mem.asBytes(&b));
