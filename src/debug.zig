@@ -28,14 +28,14 @@ pub const Space = enum(u8) { m68k, z80, vram, cram, vsram, vdp_reg };
 pub const Source = enum(u8) { m68k, z80, dma, vdp };
 pub const Access = struct { space: Space, addr: u32, value: u32, size: u8, write: bool, by: Source };
 pub const Event = enum(u8) { reg, vram, cram, vsram, dma, fill, copy, read, status, hv, hint, vint, iack, ym, psg, busreq, z80_reset };
-pub const Alert = enum(u8) { unmapped_read, unmapped_write, rom_write, z80_bus, vdp_port, exception };
+pub const Alert = enum(u8) { unmapped_read, unmapped_write, rom_write, unset_ram, z80_bus, z80_bank, vdp_port, vdp_busy, dma_source, dma_wrap, exception };
 
 // the console being debugged, set by the host
 pub var md: *Md = undefined;
 // what is hooked right now: clear it around frames the player never sees (run-ahead, rewind)
 pub var want: Want = .{};
 // the instruction each cpu is running, known while its hook is on
-pub var pc: struct { m68k: u32 = 0, z80: u16 = 0 } = .{};
+pub var pc: struct { m68k: u32 = 0, z80: u16 = 0, in_z80: bool = false } = .{};
 // layers left out of the picture: 1 plane a, 2 plane b, 4 window, 8 sprites
 pub var hide: u8 = 0;
 
@@ -59,7 +59,7 @@ fn execSlow() bool {
 
 pub inline fn exception(vec: u8) void {
     if (on and want.exec) trace.exception(vec);
-    if (on and want.log and vec < 24) log.alert(.exception, vec);
+    if (on and want.log and vec < 24) log.alert(.exception, @as(u32, vec) << 24 | (md.cpu.fault_addr & 0xffffff));
 }
 
 // true leaves the z80 where it is, run.zig then stops the 68000 too
@@ -70,8 +70,14 @@ pub inline fn execZ80() bool {
 fn execZ80Slow() bool {
     @branchHint(.unlikely);
     pc.z80 = md.sub.cpu.pc;
+    pc.in_z80 = true;
     trace.execZ80();
     return run.execZ80();
+}
+
+// the 68000 goes on
+pub inline fn leaveZ80() void {
+    if (on and want.z80) pc.in_z80 = false;
 }
 
 pub inline fn access(space: Space, addr: u32, value: u32, size: u8, write: bool, by: Source) void {
@@ -82,6 +88,7 @@ fn accessSlow(a: Access) void {
     @branchHint(.unlikely);
     breaks.access(a);
     origin.access(a);
+    log.access(a);
 }
 
 pub inline fn event(kind: Event, addr: u32, value: u32) void {
@@ -90,6 +97,11 @@ pub inline fn event(kind: Event, addr: u32, value: u32) void {
 
 pub inline fn alert(kind: Alert, addr: u32) void {
     if (on and want.log) log.alert(kind, addr);
+}
+
+// a 68000 bus dma starts, a length of 0 is 64 kwords
+pub inline fn dma(src: u32, words: u16) void {
+    if (on and want.log) log.dma(src, words);
 }
 
 // registers 24 to 31 don't exist, homebrew writes messages to them for emulators (gens kmod)

@@ -51,6 +51,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     c.SDL_free(pref);
     cfg.volume = 8;
     cfg.controls = input.defaults;
+    cfg.log = log.defaults;
     cfg.play = play.defaults;
     cfg.sound = sound.defaults;
     settings.load(cfg_path[0..1023 :0], cfg);

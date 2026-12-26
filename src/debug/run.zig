@@ -15,6 +15,9 @@ pub fn stop(why: Reason) void {
     debug.want.exec = true;
 }
 
+// the host calls it while the console is paused, the breakpoint it stopped on is not checked again
+pub fn hold() void {}
+
 pub fn exec() bool {
     return stopped != .none;
 }

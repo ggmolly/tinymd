@@ -43,6 +43,7 @@ const Sub = struct {
     }
 
     fn run(s: *Sub, until: u64) void {
+        defer debug.leaveZ80();
         while (s.clock < until) {
             if (s.busreq or s.reset) s.clock = until else if (debug.execZ80()) return else s.cpu.step(s);
         }
@@ -54,7 +55,11 @@ const Sub = struct {
             0, 1 => s.ram[a & 0x1fff],
             2 => md.ymRead(s.clock, a),
             3 => if (a & 0xffe0 == 0x7f00) byteOf(md.vdpRead(a, md.stall()), a) else 0xff,
-            else => if (md.bankAddr(a)) |b| md.load8(b, &s.clock) else 0xff,
+            else => if (md.bankAddr(a)) |b| {
+                // many consoles return $ff for work ram (gen-hw.txt)
+                if (b >= 0xe00000) debug.alert(.z80_bank, b);
+                return md.load8(b, &s.clock);
+            } else 0xff,
         };
     }
 
@@ -415,7 +420,7 @@ pub const Md = struct {
             return;
         }
         if (md.sram_wp or !md.sramMapped(a) or a > 0x3fffff)
-            return debug.alert(if (a > 0x3fffff) .unmapped_write else .rom_write, a);
+            return debug.alert(if (a > 0x3fffff) .unmapped_write else .rom_write, if (mask == 0xffff) a & ~@as(u32, 1) else a);
         const lanes = if (mask == 0xffff) md.sram_lanes else mask;
         if (lanes & 0xff00 != 0) md.sram[a & 0xfffe] = @truncate(v >> 8);
         if (lanes & 0x00ff != 0) md.sram[a & 0xfffe | 1] = @truncate(v);
@@ -464,7 +469,9 @@ pub const Md = struct {
     fn bankAddr(md: *Md, a: u16) ?u32 {
         _ = md.stall();
         const b = md.sub.bank | (a & 0x7fff);
-        return if (b >> 16 == 0xa0) null else b;
+        if (b >> 16 != 0xa0) return b;
+        debug.alert(.z80_bank, b);
+        return null;
     }
 
     fn ioRead(md: *Md, a: u32, now: u64) u8 {

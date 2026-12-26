@@ -194,7 +194,7 @@ pub fn M68k(comptime Bus: type) type {
             return cpu.bus;
         }
 
-        fn setSr(cpu: *Cpu, v: u16) void {
+        pub fn setSr(cpu: *Cpu, v: u16) void {
             if ((v ^ cpu.sr) & S != 0) std.mem.swap(u32, &cpu.a[7], &cpu.sp_alt);
             cpu.sr = v & 0xa71f;
         }

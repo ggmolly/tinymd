@@ -471,13 +471,16 @@ pub const Vdp = struct {
         }
     }
 
+    fn dmaAddress(v: *const Vdp) u32 {
+        return @as(u32, v.regs[23] & 0x7f) << 17 | @as(u32, v.regs[22]) << 9 | @as(u32, v.regs[21]) << 1;
+    }
+
     fn dmaSource(v: *Vdp, bus: anytype) void {
         if (v.fifo_n == 4) return;
-        const src = @as(u32, v.regs[23] & 0x7f) << 17 | @as(u32, v.regs[22]) << 9 | @as(u32, v.regs[21]) << 1;
         v.fifo[v.fifo_r +% @as(u2, @truncate(v.fifo_n))] = .{
             .cycle = v.cycles + 2 * v.slotMclk(),
             .address = v.address,
-            .value = bus.dmaRead(src),
+            .value = bus.dmaRead(v.dmaAddress()),
             .cd = v.cd,
         };
         v.fifo_n += 1;
@@ -576,6 +579,7 @@ pub const Vdp = struct {
     }
 
     fn dataWrite(v: *Vdp, bus: anytype, clock: *u64, value: u16) void {
+        if (v.dma) debug.alert(.vdp_busy, v.address);
         v.clearPending();
         if (v.cd & 0x20 != 0 and v.regs[23] & 0xc0 == 0x80) v.dma = false;
         if (v.fifo_n == 4) {
@@ -610,6 +614,7 @@ pub const Vdp = struct {
     }
 
     fn ctrlWrite(v: *Vdp, bus: anytype, clock: *u64, value: u16) void {
+        if (v.dma) debug.alert(.vdp_busy, v.address);
         if (!v.pending) {
             v.address = v.address_hi | (value & 0x3fff);
             v.cd = (v.cd & 0x3c) | @as(u6, @truncate(value >> 14));
@@ -637,6 +642,7 @@ pub const Vdp = struct {
             v.dma = true;
             return;
         }
+        debug.dma(v.dmaAddress(), @as(u16, v.regs[20]) << 8 | v.regs[19]);
         // 68k bus dma starts 3 slots later and halts the cpu until the last word is read
         v.run(bus, clock.* + 3 * v.slotMclk());
         v.dma = true;

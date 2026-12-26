@@ -40,6 +40,16 @@ zig build web                                         # zig-out/web
 
 Cross-compiling to macOS also needs Apple's SDK: `-Dmacos_sdk=/path/to/MacOSX.sdk`.
 
+## Homebrew
+
+The menu Debug has panels for people who write games. Messages shows the text of SGDK's `KLog` and the mistakes a console
+wouldn't forgive, like a DMA that crosses a 128 KB border. Symbols reads the names next to the ROM (`game.elf`,
+`game.sym`, SGDK's `symbol.txt`), can reload the game after each build, and opens a port for GDB:
+
+```sh
+gdb-multiarch game.elf -ex "target remote 127.0.0.1:2345"
+```
+
 ## Embedding
 
 Serve `zig-out/web` from any static host and put the player in a page. The ROM is only downloaded after a click on Play:

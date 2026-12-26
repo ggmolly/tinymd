@@ -25,6 +25,7 @@ typedef struct {
     Uint32 panels; // open debug panels, one bit each
     Controls controls;
     Memory memory;
+    Log log;
     Play play;
     Sound sound;
     Text recent[RECENT];
