@@ -90,6 +90,7 @@ bool ui_wants_keys() {
 }
 
 bool ui_dialog() { return dialog != closed; }
+void ui_states() { dialog = d_states; }
 
 // imgui closes its own dropdowns, so only the dialog is left to close or open
 void ui_menu() {
@@ -204,6 +205,19 @@ static void recent() {
     ImGui::EndMenu();
 }
 
+// the keys that change the speed are shown next to what they lead to
+static void speeds() {
+    if (!ImGui::BeginMenu("Speed")) return;
+    int now = 0;
+    while (play_speeds[now] != play_speed) now++;
+    for (int i = 0; i < SPEEDS; i++) {
+        char name[8];
+        SDL_snprintf(name, sizeof name, "%d%%", play_speeds[i]);
+        if (ImGui::MenuItem(name, i == now - 1 ? "-" : i == now + 1 ? "=" : nullptr, i == now)) play_speed = play_speeds[i];
+    }
+    ImGui::EndMenu();
+}
+
 static void menubar() {
     if (!ImGui::BeginMainMenuBar()) return;
     if (ImGui::BeginMenu("Game")) {
@@ -212,9 +226,16 @@ static void menubar() {
         ImGui::Separator();
         ImGui::BeginDisabled(!shell.rom);
         ImGui::MenuItem("Pause", "P", &shell.paused);
+        if (ImGui::MenuItem("Previous frame", ",")) play_back();
+        if (ImGui::MenuItem("Next frame", ".")) play_step();
+        speeds();
+        ImGui::Separator();
         if (ImGui::MenuItem("Save state", "F5")) state_save();
         if (ImGui::MenuItem("Load state", "F8")) state_load();
-        if (ImGui::MenuItem("Save states")) dialog = d_states;
+        if (ImGui::MenuItem(state_can_restore == 2 ? "Undo delete" : "Undo save", "Shift+F5", false, state_can_restore)) state_restore();
+        if (ImGui::MenuItem("Undo load", "Shift+F8", false, state_can_unload)) state_unload();
+        if (ImGui::MenuItem("Save states")) ui_states();
+        ImGui::Separator();
         if (ImGui::MenuItem("Reset")) app_reset();
         ImGui::EndDisabled();
         ImGui::Separator();
@@ -230,9 +251,10 @@ static void menubar() {
         }
         ImGui::EndMenu();
     }
-    if (cpu_paused() && shell.rom) {
+    const bool paused = cpu_paused() && shell.rom;
+    if (paused || play_speed != 100) {
         ImGui::SameLine(ImGui::GetWindowWidth() - em(4.8f));
-        ImGui::TextColored(orchid, "Paused");
+        ImGui::TextColored(orchid, paused ? "Paused" : "%d%%", play_speed);
     }
     ImGui::EndMainMenuBar();
 }

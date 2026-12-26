@@ -65,6 +65,7 @@ bool ui_event(const SDL_Event *e);
 void ui_frame(void);
 bool ui_dialog(void);
 bool ui_wants_keys(void);
+void ui_states(void); // opens the save states
 void ui_menu(void);
 void ui_open(void);
 

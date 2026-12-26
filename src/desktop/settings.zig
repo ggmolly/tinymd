@@ -1,5 +1,6 @@
 // the settings file: one "name value..." line per field, nested fields are "outer.inner"
 const std = @import("std");
+const builtin = @import("builtin");
 const c = @import("c");
 
 const Kind = enum { u8, u16, u32, i8, text };
@@ -75,6 +76,8 @@ pub fn save(path: [*:0]const u8, in: *const c.Settings) void {
     var w: std.Io.Writer = .fixed(&buf);
     print(&w, in) catch return;
     _ = c.SDL_SaveFile(path, &buf, w.end);
+    // it holds the password of the online saves
+    if (builtin.os.tag != .windows) _ = std.c.chmod(path, 0o600);
 }
 
 fn print(w: *std.Io.Writer, in: *const c.Settings) !void {

@@ -8,10 +8,11 @@
 
 ## Features
 
-- **Small**: about 1.5 MB on Linux with the system's SDL3, 2.7 MB on Windows with SDL3 built in, 58 KB of WebAssembly.
+- **Small**: about 1.5 MB on Linux with the system's SDL3, 2.8 MB on Windows with SDL3 built in, 58 KB of WebAssembly.
 - **Accurate**: passes public CPU test suites, a gate level YM2612 comparison and its own test ROMs (see [Accuracy](#accuracy)).
 - **Japanese, American and European consoles**, picked from the ROM's header or by hand.
-- **Saves**: battery saves and one save state per game, next to the ROM on desktop and in IndexedDB on the web.
+- **Saves**: battery saves and save states, next to the ROM on desktop and in IndexedDB on the web. The desktop player has ten slots per game with pictures, can resume a game where you left it and copies the saves to a WebDAV folder like Nextcloud (with `curl`).
+- **Time** (desktop): rewind for several minutes, play from 25% to 400%, step frame by frame, and hide the lag of a game with run-ahead.
 - **Two players** in the browser with 3 or 6-button controllers; up to eight on the desktop with multitaps, the mouse, light guns and other devices, on gamepads or the keyboard.
 
 ## Usage
@@ -29,7 +30,17 @@ the file: the first one found of `game.bps`, `game.bin.bps`, `game.ups`, `game.b
 | Enter, right Shift | Start, Mode |
 | Esc, or Back + Start on a gamepad | Menu: region, controller, borders, scaling, volume |
 | F5, F8 | Save and load the state |
-| Tab, P, F11 | Fast forward, pause, fullscreen (desktop only) |
+
+The desktop player has more of them:
+
+| Key | Action |
+|---|---|
+| F6, F7 | Previous and next save state slot |
+| Shift + F5, Shift + F8 | Undo the last save or deletion, undo the last load |
+| Backspace, Tab | Rewind and fast forward while held |
+| P, comma, period | Pause, previous frame, next frame |
+| Minus, equals | Slower, faster |
+| F11 | Fullscreen |
 
 ## Build
 

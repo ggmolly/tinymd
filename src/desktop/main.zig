@@ -6,6 +6,8 @@ const settings = @import("settings.zig");
 const rom = @import("rom.zig");
 const input = @import("input.zig");
 const play = @import("play.zig");
+const states = @import("states.zig");
+const sync = @import("sync.zig");
 const cpu = @import("cpu.zig");
 const memory = @import("memory.zig");
 const video = @import("video.zig");
@@ -22,6 +24,7 @@ var win: *c.SDL_Window = undefined;
 var ren: *c.SDL_Renderer = undefined;
 var tex: *c.SDL_Texture = undefined;
 var running = true;
+var saved: u64 = 0; // hash of the battery ram in the .srm file
 var applied: struct { region: u8, fullscreen: bool } = undefined;
 export var open_event: u32 = 0;
 
@@ -84,6 +87,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
         while (c.SDL_PollEvent(&e)) event(&e);
         inline for (.{ cpu, memory, video, sound, log }) |part| part.update();
         core.debug.update();
+        if (sync.update()) {
+            start();
+            states.opened();
+        }
         const now = c.SDL_GetTicksNS();
         const next = now + play.run(now - last);
         sram_timer += now - last;
@@ -95,8 +102,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
         draw();
         if (linux) c.SDL_DelayPrecise(next -| c.SDL_GetTicksNS());
     }
-    play.leaving();
+    if (app.rom == null) return;
     flushSram();
+    play.leaving();
 }
 
 fn audioSpec(rate: f64) c.SDL_AudioSpec {
@@ -108,8 +116,8 @@ fn load(path: [:0]const u8) void {
     const data = rom.open(path) orelse return;
     // files of the old game are named after its path, so write them before changing it
     if (app.rom) |r| {
-        play.leaving();
         flushSram();
+        play.leaving();
         std.heap.c_allocator.free(r);
     }
     app.rom = data;
@@ -117,6 +125,7 @@ fn load(path: [:0]const u8) void {
     remember(path);
     _ = c.SDL_SetWindowTitle(win, path[if (std.mem.lastIndexOfAny(u8, path, "/\\")) |i| i + 1 else 0..]);
     start();
+    play.opened();
     log.loaded(path);
 }
 
@@ -142,6 +151,7 @@ fn start() void {
         @memcpy(sram[0..n], @as([*]const u8, @ptrCast(data))[0..n]);
         c.SDL_free(data);
     }
+    saved = std.hash.Fnv1a_64.hash(md.saveRam());
     _ = c.SDL_ClearAudioStream(app.stream);
     _ = c.SDL_SetAudioStreamFormat(app.stream, &audioSpec(md.sampleRate()), null);
     app.shell.rom = true;
@@ -157,7 +167,12 @@ fn flushSram() void {
     if (app.rom == null or !md.sram_dirty) return;
     var buf: [1100]u8 = undefined;
     const sram = md.saveRam();
-    md.sram_dirty = !c.SDL_SaveFile(app.sidePath(&buf, ".srm"), sram.ptr, sram.len);
+    // games write the same bytes again when they start, the date of the file must not follow
+    const hash = std.hash.Fnv1a_64.hash(sram);
+    md.sram_dirty = hash != saved and !c.SDL_SaveFile(app.sidePath(&buf, ".srm"), sram.ptr, sram.len);
+    if (hash == saved or md.sram_dirty) return;
+    saved = hash;
+    sync.wrote(states.srm);
 }
 
 fn apply() void {
@@ -215,14 +230,14 @@ fn keyDown(k: c.SDL_Keycode, mod: c.SDL_Keymod, repeat: bool) void {
     if (c.ui_dialog() or c.ui_wants_keys()) return;
     if (k == c.SDLK_O and mod & (c.SDL_KMOD_CTRL | c.SDL_KMOD_GUI) != 0) return c.ui_open();
     if (app.rom == null or cpu.keyDown(k, mod)) return;
-    if (!repeat) _ = play.keyDown(k);
+    play.keyDown(k, mod, repeat);
 }
 
 fn draw() void {
     _ = c.SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
     _ = c.SDL_RenderClear(ren);
     if (app.rom != null) {
-        const s = md.screen(cfg.borders);
+        const s = play.picture().screen(cfg.borders);
         _ = c.SDL_UpdateTexture(tex, &.{ .w = @intCast(s.width), .h = @intCast(s.height) }, s.pixels.ptr, @intCast(s.stride * 4));
         app.shell.w = @floatFromInt(s.width);
         app.shell.h = @floatFromInt(s.height);
@@ -234,5 +249,5 @@ fn draw() void {
 }
 
 test {
-    _ = .{ settings, rom, input, play, cpu, memory, video, sound, log };
+    _ = .{ settings, rom, input, play, states, sync, cpu, memory, video, sound, log };
 }
