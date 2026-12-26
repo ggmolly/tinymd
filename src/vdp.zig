@@ -99,7 +99,7 @@ fn blankRefresh(h40: bool, h: u8) bool {
 }
 
 const Fifo = struct { cycle: u64 = 0, address: u17 = 0, value: u16 = 0, cd: u6 = 0, partial: bool = false };
-const Sprite = struct { x: u16 = 0, base: u16 = 0, step: u16 = 0, width: u8 = 1, pp: u8 = 0, flip: bool = false };
+const Sprite = struct { x: u16 = 0, base: u16 = 0, step: u16 = 0, last: u8 = 0, pp: u8 = 0, flip: bool = false }; // `last` is its last column of cells
 const State = enum(u2) { active, inactive, preparing };
 
 pub const Vdp = struct {
@@ -909,7 +909,7 @@ pub const Vdp = struct {
             .x = v.vw(at +% 2) & 0x1ff,
             .base = (if (d) (tile & 0x3ff) << 6 else (tile & 0x7ff) << 5) +% row * 4,
             .step = height * 4,
-            .width = (e[1] >> 2 & 3) + 1,
+            .last = e[1] >> 2 & 3,
             .pp = @truncate(tile >> 9 & 0x70),
             .flip = tile & 0x800 != 0,
         };
@@ -926,7 +926,7 @@ pub const Vdp = struct {
         const s = &v.drawn;
         const cx = v.cx;
         v.cx += 1;
-        if (v.cx == s.width) {
+        if (cx == s.last) {
             v.cx = 0;
             v.cur += 1;
         }
@@ -940,7 +940,7 @@ pub const Vdp = struct {
         if (v.masked) return;
         const a = s.base +% cx * s.step;
         const w: u16 = if (v.h40()) 320 else 256;
-        const x = s.x -% 128 +% @as(u16, if (s.flip) s.width - cx - 1 else cx) * 8;
+        const x = s.x -% 128 +% @as(u16, if (s.flip) s.last - cx else cx) * 8;
         for (0..8) |i| {
             const byte = v.vram[a +% @as(u16, @intCast(i / 2))];
             const p = if (i & 1 == 0) byte >> 4 else byte & 15;
