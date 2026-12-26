@@ -1,8 +1,9 @@
-// c abi for web/index.html: js writes the rom into romPtr(), calls start(), then frame() per video frame
+// c abi for web/index.html: js writes the rom into romPtr(), calls load() and start(), then frame() per video frame
 const core = @import("md");
 
 var md: core.Md = undefined;
 var rom: [16 << 20]u8 = undefined;
+var game: []u8 = &.{};
 var state: [@sizeOf(core.Md)]u8 = undefined;
 var scr: core.Screen = undefined;
 
@@ -10,8 +11,13 @@ export fn romPtr() [*]u8 {
     return &rom;
 }
 
-export fn start(len: u32, region: u32, six: bool) void {
-    md.init(rom[0..len], .{ .region = @fromBackingInt(@intCast(region)) });
+// apart from start(), as an .smd file must be decoded only once
+export fn load(len: u32) void {
+    game = core.smd.decode(rom[0..len]);
+}
+
+export fn start(region: u32, six: bool) void {
+    md.init(game, .{ .region = @fromBackingInt(@intCast(region)) });
     setSix(six);
 }
 

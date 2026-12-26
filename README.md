@@ -16,7 +16,7 @@
 
 ## Usage
 
-Run `tinymd game.bin` or drop a ROM on the window. In the browser, drop a ROM on the page or pick one, gzipped or not.
+Run `tinymd game.bin` or drop a ROM on the window. In the browser, drop a ROM on the page or pick one: `.bin`, `.md`, `.gen`, `.smd`, or packed in a `.zip` or `.gz`. Phones and tablets get a touch pad with 3 or 6 buttons.
 
 | Key | Action |
 |---|---|

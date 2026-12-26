@@ -2,39 +2,82 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>tinymd</title>
 <style>
-  :root { color-scheme: dark; font: 15px system-ui, sans-serif; }
-  html, body { margin: 0; height: 100%; background: #000; color: #ddd; overflow: hidden; }
-  body { display: grid; place-items: center; }
+  :root { color-scheme: dark; font: 15px system-ui, sans-serif; --button: clamp(44px, 14.5vmin, 72px); }
+  body { margin: 0; height: 100dvh; background: #000; color: #ddd; overflow: hidden; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); -webkit-tap-highlight-color: transparent; }
+  #view { display: grid; place-items: center; overflow: hidden; }
   canvas { image-rendering: pixelated; display: none; }
   body.on canvas { display: block; }
   body.on :is(#hint, #play) { display: none; }
-  #play { position: fixed; inset: 0; border: 0; background: #000 center / contain no-repeat; color: #fff; font: inherit; text-decoration: none; outline-offset: -4px; }
+  #play { position: fixed; z-index: 1; inset: 0; border: 0; background: #000 center / contain no-repeat; color: #fff; font: inherit; outline-offset: -4px; }
   #play span { background: #000d; border-radius: 6px; padding: .8rem 1.8rem; font-size: 1.3rem; }
-  #hint label, button { cursor: pointer; text-decoration: underline; }
-  #open-menu { position: fixed; top: .5rem; right: .5rem; background: none; border: 0; color: #888; font-size: 1.4rem; text-decoration: none; }
+  button, .file { cursor: pointer; }
+  .rom { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .file:has(:focus-visible) { outline: 2px solid; }
+  #open-menu { position: fixed; z-index: 1; top: env(safe-area-inset-top); right: env(safe-area-inset-right); width: 44px; height: 44px; background: none; border: 0; color: #888; font-size: 1.4rem; }
   #open-menu:hover { color: #fff; }
-  dialog { background: #111; color: #ddd; border: 1px solid #333; border-radius: 8px; padding: 1.2rem 1.5rem; min-width: 16rem; }
+  dialog { background: #111; color: #ddd; border: 1px solid #333; border-radius: 8px; padding: 1.2rem 1.5rem; min-width: 16rem; max-width: min(35rem, calc(100% - 4.5rem)); }
   dialog::backdrop { background: #0008; }
   dialog form { display: grid; grid-template-columns: auto 1fr; gap: .6rem 1rem; align-items: center; }
   dialog .row { grid-column: 1 / -1; display: flex; gap: .5rem; flex-wrap: wrap; }
-  dialog button, dialog .file { background: #222; color: #ddd; border: 1px solid #444; border-radius: 4px; padding: .35rem .7rem; text-decoration: none; font: inherit; }
-  dialog button:hover, dialog .file:hover { background: #333; }
+  #note { position: fixed; z-index: 1; top: calc(env(safe-area-inset-top) + .5rem); left: 50%; translate: -50%; width: max-content; max-width: calc(100% - 128px); box-sizing: border-box; margin: 0; border-radius: 6px; background: #222; }
+  #note:not(:empty) { padding: .5rem .9rem; }
+  dialog button, .file { background: #222; color: #ddd; border: 1px solid #444; border-radius: 4px; padding: .35rem .7rem; font: inherit; }
+  dialog button:hover, .file:hover { background: #333; }
   select, input[type=range] { font: inherit; }
   .keys { margin: 0; color: #888; font-size: .85rem; }
+  .touch .keys { display: none; }
+  .file { display: inline-flex; align-items: center; }
+  @media (pointer: coarse) { dialog button, .file, select, input[type=range] { min-height: 44px; box-sizing: border-box; } }
+
+  #pad { display: none; grid-template: 'mid mid' 'dpad abc' / auto auto; justify-content: space-between; align-items: center; gap: calc(var(--button) * .35); font-weight: 600; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    padding: 12px calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 24px) calc(env(safe-area-inset-left) + 12px); }
+  .on #view, #pad { touch-action: none; }
+  .on.touch #pad { display: grid; }
+  .on.touch #view { margin-top: calc(env(safe-area-inset-top) + 44px); }
+  #pad i { display: grid; place-items: center; font-style: normal; color: #fff; background: #555a; }
+  #pad i.held { background: #ddd; color: #000; }
+  #dpad { grid-area: dpad; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); width: calc(var(--button) * 2.7); aspect-ratio: 1; }
+  #dpad :nth-child(1) { grid-area: 1 / 2; border-radius: 8px 8px 0 0; }
+  #dpad :nth-child(2) { grid-area: 3 / 2; border-radius: 0 0 8px 8px; }
+  #dpad :nth-child(3) { grid-area: 2 / 1; border-radius: 8px 0 0 8px; }
+  #dpad :nth-child(4) { grid-area: 2 / 3; border-radius: 0 8px 8px 0; }
+  #dpad :nth-child(5) { grid-area: 2 / 2; }
+  #abc { grid-area: abc; display: grid; grid-template-columns: repeat(3, var(--button)); gap: calc(var(--button) * .14); padding: calc(var(--button) * .2) 0; }
+  #abc i { height: var(--button); border-radius: 50%; }
+  #abc :nth-child(3n + 1) { translate: 0 20%; }
+  #abc :nth-child(3n) { translate: 0 -20%; }
+  #mid { grid-area: mid; justify-self: center; display: flex; gap: 12px; font-size: .85rem; }
+  #mid i { width: 66px; height: 44px; border-radius: 22px; }
+  body:not(.six) #pad .six { display: none; }
+  /* no room under the picture: the pad goes over its sides */
+  @media (min-aspect-ratio: 76/100) {
+    #pad { position: fixed; inset: 0; grid-template: 'mid .' 1fr 'dpad abc' / auto auto; padding-top: calc(env(safe-area-inset-top) + 12px); }
+    #mid { align-self: start; }
+    .on.touch #view { margin-top: 0; }
+  }
 </style>
 </head>
 <body>
-<canvas id="screen"></canvas>
-<p id="hint">Drop a ROM or <label>choose one<input type="file" class="rom" hidden></label></p>
+<main id="view">
+  <canvas id="screen"></canvas>
+  <p id="hint"><label class="file">Open a game<input type="file" class="rom"></label> <span class="keys">or drop it here</span></p>
+</main>
+<!-- pointer only: keyboards and gamepads play without it -->
+<div id="pad" aria-hidden="true">
+  <div id="mid"><i class="six" data-bit="11">Mode</i><i data-bit="7">Start</i></div>
+  <div id="dpad"><i data-bit="0"></i><i data-bit="1"></i><i data-bit="2"></i><i data-bit="3"></i><i></i></div>
+  <div id="abc"><i class="six" data-bit="10">X</i><i class="six" data-bit="9">Y</i><i class="six" data-bit="8">Z</i><i data-bit="6">A</i><i data-bit="4">B</i><i data-bit="5">C</i></div>
+</div>
+<p id="note" role="status"></p>
 <button id="play" hidden><span>Play</span></button>
 <button id="open-menu" aria-label="Menu">☰</button>
 <dialog id="menu" closedby="any" aria-label="Menu">
   <form method="dialog">
     <div class="row">
-      <label class="file">Open ROM<input type="file" class="rom" hidden></label>
+      <label class="file">Open a game<input type="file" class="rom"></label>
       <button type="button" id="save">Save state</button>
       <button type="button" id="load">Load state</button>
       <button type="button" id="reset">Reset</button>
@@ -56,7 +99,7 @@
 </dialog>
 <script type="module">
 const $ = (id) => document.getElementById(id);
-const canvas = $('screen'), ctx = canvas.getContext('2d'), menu = $('menu');
+const body = document.body, canvas = $('screen'), ctx = canvas.getContext('2d'), menu = $('menu');
 const { instance } = await WebAssembly.instantiateStreaming(fetch('tinymd.wasm'));
 const md = instance.exports, mem = md.memory;
 const cfg = { region: 0, six: 1, borders: 0, fit: +(innerWidth < 640), volume: 8, ...JSON.parse(localStorage.tinymd || '{}') };
@@ -65,13 +108,14 @@ if (query.has('region')) cfg.region = +query.get('region');
 let rom = null, audio = null, sramTimer = 0;
 
 // settings: every select/range maps 1:1 to a cfg key
+body.classList.toggle('six', cfg.six);
 for (const k of ['region', 'six', 'borders', 'fit', 'volume']) {
   $(k).value = cfg[k];
   $(k).onchange = () => {
     cfg[k] = +$(k).value;
     localStorage.tinymd = JSON.stringify(cfg);
-    if (k === 'region' && rom) start();
-    if (k === 'six') md.setSix(cfg.six);
+    if (k === 'region' && rom) { saveSram(); start(saveRam().slice()); }
+    if (k === 'six') { md.setSix(cfg.six); body.classList.toggle('six', cfg.six); }
     if (k === 'volume' && audio) audio.gain.gain.value = cfg.volume / 10;
     layout();
   };
@@ -85,20 +129,61 @@ const db = await new Promise((ok, err) => {
   r.onerror = () => err(r.error);
 });
 const store = (mode) => db.transaction('kv', mode).objectStore('kv');
-const put = (k, v) => store('readwrite').put(v, `${rom.key}:${k}`);
-const get = (k) => new Promise((ok) => { const r = store('readonly').get(`${rom.key}:${k}`); r.onsuccess = () => ok(r.result); r.onerror = () => ok(); });
+// committed at once: the page may be closing
+const put = (k, v) => store('readwrite').put(v, `${rom}:${k}`).transaction.commit();
+const get = (k, key = rom) => new Promise((ok) => { const r = store('readonly').get(`${key}:${k}`); r.onsuccess = () => ok(r.result); r.onerror = () => ok(); });
+
+let noteTimer = 0;
+function say(text) {
+  $('note').textContent = text;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => $('note').textContent = '', 5000);
+}
+
+const unpack = (blob, format) => new Response(blob.stream().pipeThrough(new DecompressionStream(format))).blob();
+
+// the first game of a zip as a file, read through the directory at its end
+async function unzip(file) {
+  const buffer = await file.arrayBuffer(), v = new DataView(buffer);
+  let end = buffer.byteLength - 22;
+  while (v.getUint32(end, true) !== 0x06054b50) end--;
+  let at = v.getUint32(end + 16, true);
+  for (let n = v.getUint16(end + 10, true); n--;) {
+    const nameLen = v.getUint16(at + 28, true), name = new TextDecoder().decode(new Uint8Array(buffer, at + 46, nameLen));
+    if (/(?<!readme)\.(bin|gen|md|smd)$/i.test(name)) {
+      const local = v.getUint32(at + 42, true), data = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+      const packed = file.slice(data, data + v.getUint32(at + 20, true));
+      return new File([v.getUint16(at + 10, true) ? await unpack(packed, 'deflate-raw') : packed], name.split('/').pop());
+    }
+    at += 46 + nameLen + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
+  }
+}
 
 async function open(file) {
-  if (!file) return;
-  let bytes = new Uint8Array(await file.arrayBuffer());
-  if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = new Uint8Array(await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
-  if (bytes.length > 16 << 20) return;
+  const [a, b] = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  try {
+    if (a === 0x1f && b === 0x8b) file = new File([await unpack(file, 'gzip')], file.name);
+    if (a === 0x50 && b === 0x4b) file = await unzip(file);
+  } catch { throw Error('This archive can\'t be read'); }
+  if (!file) throw Error('There is no game in this zip file');
+  if (file.size > 16 << 20) throw Error('This file is too big, games go up to 16 MB');
+  const bytes = new Uint8Array(await file.arrayBuffer()), key = `${file.name}:${bytes.length}`;
+  // a game starts inside itself, at an even address (.smd files are shuffled and 512 bytes longer)
+  const pc = bytes[5] << 16 | bytes[6] << 8 | bytes[7];
+  if (bytes.length < 512 || bytes.length % 0x4000 !== 512 && (pc & 1 || pc >= bytes.length)) throw Error('This is not a Mega Drive game');
+  const sram = await get('srm', key);
   saveSram();
   new Uint8Array(mem.buffer, md.romPtr(), bytes.length).set(bytes);
-  rom = { key: `${file.name}:${bytes.length}`, len: bytes.length };
+  md.load(bytes.length);
+  rom = key;
   document.title = file.name;
-  await start();
+  await start(sram);
+}
+
+async function pick(file) {
+  if (!file) return;
   menu.close();
+  try { await open(file); } catch (e) { say(e.message); }
 }
 
 // embedded player: ?rom=url&poster=url&region=n, the rom is only fetched after a click
@@ -121,16 +206,18 @@ if (query.has('rom')) {
   };
 }
 
-async function start() {
-  md.start(rom.len, cfg.region, cfg.six);
-  const sram = await get('srm');
-  if (sram) new Uint8Array(mem.buffer, md.sramPtr(), md.sramLen()).set(sram.subarray(0, md.sramLen()));
-  await startAudio();
-  document.body.classList.add('on');
+const saveRam = () => new Uint8Array(mem.buffer, md.sramPtr(), md.sramLen());
+
+// powers the console on with what the cartridge had saved
+function start(sram) {
+  md.start(cfg.region, cfg.six);
+  if (sram) saveRam().set(sram.subarray(0, md.sramLen()));
+  body.classList.add('on');
+  return startAudio();
 }
 
 function saveSram() {
-  if (rom && md.sramDirty()) put('srm', new Uint8Array(mem.buffer, md.sramPtr(), md.sramLen()).slice());
+  if (rom && md.sramDirty()) put('srm', saveRam().slice());
 }
 
 const worklet = `registerProcessor('md', class extends AudioWorkletProcessor {
@@ -174,6 +261,7 @@ const padMap = [[12, 0], [13, 1], [14, 2], [15, 3], [0, 4], [1, 5], [2, 6], [9, 
 let held = 0, escOpens = false;
 addEventListener('keydown', (e) => {
   audio?.ctx.resume();
+  touchMode(false);
   if (e.code === 'Escape') escOpens = !menu.open;
   if (menu.open || e.repeat) return;
   if (e.code in keys) { held |= 1 << keys[e.code]; e.preventDefault(); }
@@ -182,13 +270,54 @@ addEventListener('keydown', (e) => {
 });
 // open on keyup: some browsers treat the opening escape keydown as a close request too
 addEventListener('keyup', (e) => {
-  if (e.code === 'Escape' && escOpens) { escOpens = false; menu.showModal(); }
+  if (e.code === 'Escape' && escOpens) { escOpens = false; openMenu(); }
   if (e.code in keys) held &= ~(1 << keys[e.code]);
 });
-addEventListener('pointerdown', () => audio?.ctx.resume());
-// on touch screens the left and right halves of the picture act as left and right
-canvas.onpointerdown = (e) => { if (e.pointerType === 'touch') held |= e.offsetX * 2 < canvas.clientWidth ? 4 : 8; };
-canvas.onpointerup = canvas.onpointercancel = () => held &= ~12;
+// browsers only let sound start once the finger is up
+addEventListener('pointerup', () => audio?.ctx.resume());
+
+// touch pad: a finger presses what it slides over, two buttons at once between them
+// the one that lands on the d-pad steers until it leaves the screen
+const pad = $('pad'), buttons = pad.querySelectorAll('#mid i, #abc i'), arrows = pad.querySelectorAll('#dpad [data-bit]'), fingers = new Map();
+let touched = 0;
+function near(el, e, margin) {
+  const r = el.getBoundingClientRect();
+  return r.width && Math.hypot(Math.max(r.left - e.clientX, 0, e.clientX - r.right), Math.max(r.top - e.clientY, 0, e.clientY - r.bottom)) < margin;
+}
+function steer(e) {
+  const r = $('dpad').getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2;
+  // eight equal directions around a small dead zone: 0.414 is tan(22.5 degrees)
+  const dead = r.width * .08, dx = Math.max(dead, Math.abs(y) * .414), dy = Math.max(dead, Math.abs(x) * .414);
+  return (y < -dy) | (y > dy) << 1 | (x < -dx) << 2 | (x > dx) << 3;
+}
+function press() {
+  let bits = 0;
+  for (const f of fingers.values()) bits |= f.bits;
+  if (bits & ~touched) navigator.vibrate?.(8);
+  if (bits !== touched) for (const el of [...arrows, ...buttons]) el.classList.toggle('held', bits >> el.dataset.bit & 1);
+  touched = bits;
+}
+function release() { fingers.clear(); press(); }
+function touchMode(on) {
+  if (body.classList.contains('touch') === on) return;
+  body.classList.toggle('touch', on);
+  release();
+}
+pad.onpointerdown = (e) => { fingers.set(e.pointerId, { steers: near($('dpad'), e, 24) }); pad.onpointermove(e); };
+pad.onpointermove = (e) => {
+  const f = fingers.get(e.pointerId);
+  if (!f) return;
+  f.bits = 0;
+  if (f.steers) f.bits = steer(e);
+  else for (const el of buttons) if (near(el, e, el.offsetHeight * .1)) f.bits |= 1 << el.dataset.bit;
+  press();
+};
+pad.onpointerup = pad.onpointercancel = (e) => { fingers.delete(e.pointerId); press(); };
+// keeps ios from zooming or showing its magnifier
+pad.ontouchstart = (e) => e.preventDefault();
+addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') touchMode(true); });
+touchMode(matchMedia('(pointer: coarse)').matches);
+
 function padBits(p) {
   if (!p) return 0;
   let b = 0;
@@ -199,11 +328,13 @@ function padBits(p) {
   return b | (y < -.5) | (y > .5) << 1 | (x < -.5) << 2 | (x > .5) << 3;
 }
 
-$('open-menu').onclick = () => menu.showModal();
-for (const input of document.querySelectorAll('.rom')) input.onchange = () => open(input.files[0]);
+function openMenu() { release(); menu.showModal(); }
+$('open-menu').onclick = openMenu;
+for (const input of document.querySelectorAll('.rom')) input.onchange = () => { pick(input.files[0]); input.value = ''; };
 addEventListener('dragover', (e) => e.preventDefault());
-addEventListener('drop', (e) => { e.preventDefault(); open(e.dataTransfer.files[0]); });
+addEventListener('drop', (e) => { e.preventDefault(); pick(e.dataTransfer.files[0]); });
 $('reset').onclick = () => { if (rom) { md.reset(); menu.close(); } };
+$('full').hidden = !document.fullscreenEnabled;
 $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 function saveState() {
   if (rom) { md.saveState(); put('state', new Uint8Array(mem.buffer, md.statePtr(), md.stateLen()).slice()); }
@@ -212,7 +343,7 @@ async function loadState() {
   const s = rom && await get('state');
   if (!s) return;
   new Uint8Array(mem.buffer, md.statePtr(), md.stateLen()).set(s.subarray(0, md.stateLen()));
-  md.loadState();
+  if (!md.loadState()) say('This state comes from another version of tinymd');
 }
 $('save').onclick = () => { saveState(); menu.close(); };
 $('load').onclick = async () => { await loadState(); menu.close(); };
@@ -224,13 +355,13 @@ if (!('closedBy' in HTMLDialogElement.prototype)) menu.onclick = (e) => {
 
 function layout() {
   const w = canvas.width, h = canvas.height, lines = h > 300 ? h / 2 : h;
-  let cw = innerHeight * 4 / 3, ch = innerHeight;
-  if (cfg.fit) { if (cw > innerWidth) { cw = innerWidth; ch = cw * 3 / 4; } }
-  else { const k = Math.max(1, Math.floor(Math.min(innerWidth * devicePixelRatio / w, innerHeight * devicePixelRatio / lines))) / devicePixelRatio; cw = w * k; ch = lines * k; }
+  const { clientWidth: vw, clientHeight: vh } = $('view');
+  let cw = Math.min(vw, vh * 4 / 3), ch = cw * 3 / 4;
+  if (!cfg.fit) { const k = Math.max(1, Math.floor(Math.min(vw * devicePixelRatio / w, vh * devicePixelRatio / lines))) / devicePixelRatio; cw = w * k; ch = lines * k; }
   canvas.style.width = `${cw}px`;
   canvas.style.height = `${ch}px`;
 }
-addEventListener('resize', layout);
+new ResizeObserver(layout).observe($('view'));
 
 function draw() {
   const ptr = md.screen(cfg.borders), w = md.width(), h = md.height(), stride = md.stride();
@@ -239,20 +370,22 @@ function draw() {
 }
 
 let last = 0, acc = 0, comboHeld = false, visible = true;
-new IntersectionObserver(([e]) => visible = e.isIntersecting).observe(document.body);
+new IntersectionObserver(([e]) => visible = e.isIntersecting).observe(body);
 function loop(t) {
   requestAnimationFrame(loop);
   const dt = Math.min(t - last, 100) / 1000;
   last = t;
   const pads = navigator.getGamepads(), p = pads[0], combo = p?.buttons[8]?.pressed && p.buttons[9]?.pressed;
-  if (combo && !comboHeld) menu.open ? menu.close() : menu.showModal();
+  if (combo && !comboHeld) menu.open ? menu.close() : openMenu();
   comboHeld = combo;
   if (!audio || menu.open || !visible) return;
+  const p1 = padBits(p), p2 = padBits(pads[1]);
+  if (p1 | p2) touchMode(false);
   // run on wall time, nudged by up to 0.5% to keep ~50 ms of audio queued
   const target = audio.rate * .05;
   acc += dt * md.frameRate() * (1 + .005 * Math.max(-1, Math.min(1, (target - audio.queued) / target)));
   for (let n = 0; acc >= 1 && n < 4; n++, acc--) {
-    md.frame(held | padBits(pads[0]), padBits(pads[1]));
+    md.frame(held | touched | p1, p2);
     if (audio.ctx.state !== 'running') continue;
     const s = new Int16Array(mem.buffer, md.audioPtr(), md.audioLen() * 2), f = new Float32Array(s.length);
     for (let i = 0; i < s.length; i++) f[i] = s[i] / 32768;
@@ -263,7 +396,7 @@ function loop(t) {
   if (t - sramTimer > 2000) { sramTimer = t; saveSram(); }
 }
 requestAnimationFrame(loop);
-addEventListener('pagehide', saveSram);
+addEventListener('visibilitychange', saveSram);
 </script>
 </body>
 </html>
