@@ -373,7 +373,7 @@ pub const Md = struct {
             0xa1 => if (a & 0xffe0 == 0) md.ioWrite(a, @truncate(v), clock.*) else md.ctrlWrite(a, @truncate(v >> 8)),
             0xc0...0xdf => md.vdpWrite(a, v, clock),
             0xe0...0xff => std.mem.writeInt(u16, md.ram[a & 0xfffe ..][0..2], v, .big),
-            else => md.cartWrite(a | 1, v, 0xffff),
+            else => md.cartWrite(a, v, 0xffff),
         }
     }
 
@@ -424,7 +424,7 @@ pub const Md = struct {
             return;
         }
         if (md.sram_wp or !md.sramMapped(a) or a > 0x3fffff)
-            return debug.alert(if (a > 0x3fffff) .unmapped_write else .rom_write, if (mask == 0xffff) a & ~@as(u32, 1) else a);
+            return debug.alert(if (a > 0x3fffff) .unmapped_write else .rom_write, a);
         const lanes = if (mask == 0xffff) md.sram_lanes else mask;
         if (lanes & 0xff00 != 0) md.sram[a & 0xfffe] = @truncate(v >> 8);
         if (lanes & 0x00ff != 0) md.sram[a & 0xfffe | 1] = @truncate(v);
@@ -573,6 +573,11 @@ test "a word written to battery ram reaches the bytes its chip is wired to" {
         try std.testing.expectEqual(0x56, md.read8(0x200013));
         try std.testing.expect(md.sram_dirty);
     }
+    // the last word of a chip that ends on an even byte
+    S.rom[0x1b0..0x1bc].* = .{ 'R', 'A', 0xf0, 0x20, 0, 0x20, 0, 0, 0, 0x20, 0x3f, 0xfe };
+    md.init(&S.rom, .{});
+    md.write16(0x203ffe, 0x1234);
+    try std.testing.expectEqual(0x12, md.read8(0x203ffe));
 }
 
 fn byteOf(w: u16, a: u32) u8 {
