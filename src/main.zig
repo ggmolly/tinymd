@@ -1,5 +1,6 @@
 // usage: tinymd [rom]
 const std = @import("std");
+const builtin = @import("builtin");
 const core = @import("md");
 const c = @import("sdl");
 
@@ -54,8 +55,12 @@ pub fn main(init: std.process.Init.Minimal) !void {
     c.SDL_free(pref);
     loadSettings();
 
+    // nvidia's opengl shows nothing when video memory is nearly full, and vulkan with vsync hangs while the window is hidden
+    // so linux uses vulkan without vsync, and the main loop sleeps between frames instead
+    const linux = builtin.os.tag == .linux;
+    if (linux) _ = c.SDL_SetHint(c.SDL_HINT_RENDER_DRIVER, "vulkan,opengl,opengles2,software");
     if (!c.SDL_CreateWindowAndRenderer("tinymd", 960, 720, c.SDL_WINDOW_RESIZABLE, @ptrCast(&win), @ptrCast(&ren))) return error.Sdl;
-    _ = c.SDL_SetRenderVSync(ren, 1);
+    _ = c.SDL_SetRenderVSync(ren, @intFromBool(!linux));
     _ = c.SDL_SetRenderDrawBlendMode(ren, c.SDL_BLENDMODE_BLEND);
     _ = c.SDL_SetWindowFullscreen(win, cfg.fullscreen);
     // one texture big enough for any vdp picture incl. interlace
@@ -76,6 +81,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         acc += now - last;
         sram_timer += now - last;
         last = now;
+        var next = now + 16 * std.time.ns_per_ms;
         if (rom != null and menu == null and !paused) {
             const lines: f64 = if (md.pal) 313 else 262;
             const frame_ns: u64 = @intFromFloat(3420 * lines * 1e9 / md.mclk());
@@ -94,6 +100,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
                 }
             }
             if (acc >= frame_ns) acc = 0;
+            next = now + frame_ns - acc;
             // keep ~50 ms queued: play up to 0.5% faster or slower instead of drifting
             const target = md.sampleRate() * 0.05;
             const queued: f64 = @floatFromInt(@divTrunc(c.SDL_GetAudioStreamQueued(stream), 4));
@@ -104,6 +111,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             flushSram();
         }
         draw();
+        if (linux) c.SDL_DelayPrecise(next -| c.SDL_GetTicksNS());
     }
     flushSram();
 }
