@@ -52,13 +52,13 @@ pub fn picture() *const app.core.Md {
 pub fn run(elapsed: u64) u64 {
     const held = c.SDL_GetKeyboardState(null);
     const keys = !c.ui_wants_keys() and !c.controls_typing();
-    const back = keys and held[c.SDL_SCANCODE_BACKSPACE];
+    const back = keys and held[c.SDL_SCANCODE_BACKSPACE] and !input.uses(c.SDL_SCANCODE_BACKSPACE);
     if (app.rom == null or c.ui_dialog() or (app.shell.paused and !back)) {
         acc = 0;
         shown = md;
         return 16 * std.time.ns_per_ms;
     }
-    const speed: u64 = if (keys and held[c.SDL_SCANCODE_TAB]) 400 else play_speed;
+    const speed: u64 = if (keys and held[c.SDL_SCANCODE_TAB] and !input.uses(c.SDL_SCANCODE_TAB)) 400 else play_speed;
     const lines: f64 = if (md.pal) 313 else 262;
     const frame: u64 = @intFromFloat(3420 * lines * 1e9 / md.mclk());
     // the screen is drawn once for each group of frames

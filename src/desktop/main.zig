@@ -231,21 +231,23 @@ fn event(e: *const c.SDL_Event) void {
     switch (e.type) {
         c.SDL_EVENT_QUIT => running = false,
         c.SDL_EVENT_DROP_FILE => load(std.mem.span(e.drop.data)),
-        c.SDL_EVENT_KEY_DOWN => keyDown(e.key.key, e.key.mod, e.key.repeat),
+        c.SDL_EVENT_KEY_DOWN => keyDown(&e.key),
         else => {},
     }
 }
 
-fn keyDown(k: c.SDL_Keycode, mod: c.SDL_Keymod, repeat: bool) void {
+fn keyDown(e: *const c.SDL_KeyboardEvent) void {
+    const k = e.key;
+    const mod = e.mod;
     if (k == c.SDLK_F11 or (k == c.SDLK_RETURN and mod & c.SDL_KMOD_ALT != 0)) {
         cfg.fullscreen = !cfg.fullscreen;
         return app_changed();
     }
-    if (k == c.SDLK_ESCAPE) return c.ui_menu();
+    if (k == c.SDLK_ESCAPE) return if (input.recording != null) input.controls_record(-1, 0) else c.ui_menu();
     if (c.ui_dialog() or c.ui_wants_keys()) return;
     if (k == c.SDLK_O and mod & (c.SDL_KMOD_CTRL | c.SDL_KMOD_GUI) != 0) return c.ui_open();
-    if (app.rom == null or cpu.keyDown(k, mod)) return;
-    play.keyDown(k, mod, repeat);
+    if (app.rom == null or input.uses(e.scancode) or cpu.keyDown(k, mod)) return;
+    play.keyDown(k, mod, e.repeat);
 }
 
 fn draw() void {

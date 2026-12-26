@@ -92,7 +92,10 @@ var octave: u2 = 1;
 var shifted: i8 = 0; // the octave moves once per press
 var typed: Bits = .empty; // keys and notes the game knows to be down
 var sounding: Bits = .empty;
-var recording: ?Recorder = null;
+pub var recording: ?Recorder = null;
+// keys and gamepad buttons pressed in a dialog: the game gets them after their release only
+var spent: Bits = .empty;
+var spent_pad: [8]u32 = @splat(0);
 
 pub fn defaults() void {
     cfg.ports = @splat(c.DEV_PAD6);
@@ -129,9 +132,12 @@ pub fn event(e: *const c.SDL_Event) void {
             c.SDL_CloseGamepad(gamepads[i]);
             gamepads[i] = null;
             menu_chord &= ~(@as(u8, 1) << i);
+            spent_pad[i] = 0;
         },
         c.SDL_EVENT_GAMEPAD_BUTTON_DOWN, c.SDL_EVENT_GAMEPAD_BUTTON_UP => if (find(e.gbutton.which)) |i| {
             const one = @as(u8, 1) << i;
+            const b = @as(u32, 1) << @intCast(e.gbutton.button & 31);
+            spent_pad[i] = if (e.gbutton.down and c.ui_dialog()) spent_pad[i] | b else spent_pad[i] & ~b;
             const back = c.SDL_GetGamepadButton(gamepads[i], c.SDL_GAMEPAD_BUTTON_BACK);
             const start = c.SDL_GetGamepadButton(gamepads[i], c.SDL_GAMEPAD_BUTTON_START);
             if (!back and !start) menu_chord &= ~one;
@@ -139,7 +145,11 @@ pub fn event(e: *const c.SDL_Event) void {
             menu_chord |= one;
             c.ui_menu();
         },
-        c.SDL_EVENT_KEY_DOWN => if (e.key.scancode == cfg.grab and !e.key.repeat and app.shell.rom and !c.ui_dialog()) controls_grab(!grabbed),
+        c.SDL_EVENT_KEY_DOWN => {
+            if (c.ui_dialog() and e.key.scancode < 256) spent.set(e.key.scancode);
+            if (e.key.scancode == cfg.grab and !e.key.repeat and app.shell.rom and !c.ui_dialog()) controls_grab(!grabbed);
+        },
+        c.SDL_EVENT_KEY_UP => if (e.key.scancode < 256) spent.unset(e.key.scancode),
         c.SDL_EVENT_WINDOW_FOCUS_LOST => controls_grab(false),
         else => {},
     }
@@ -293,12 +303,24 @@ fn keyboard() [*c]const bool {
     return c.SDL_GetKeyboardState(null);
 }
 
+// the game keeps the keys its players chose, even those of a shortcut
+pub fn uses(key: c.SDL_Scancode) bool {
+    if (key == 0 or key > 255) return false;
+    for (&cfg.players, 0..) |*p, i| {
+        const s = seat(i) orelse return false;
+        if (!p.keyboard) continue;
+        if (std.mem.indexOfScalar(u8, &p.keys, @intCast(key)) != null) return true;
+        if (s.device == .activator and std.mem.indexOfScalar(u8, &ring_keys, @intCast(key)) != null) return true;
+    }
+    return false;
+}
+
 export fn controls_held(player: c_int) u16 {
     const p = &cfg.players[@intCast(player)];
     var held: u16 = 0;
     if (p.keyboard and !c.ui_wants_keys()) {
         const k = keyboard();
-        for (p.keys, 0..) |s, i| held |= bit(s != 0 and k[s], i);
+        for (p.keys, 0..) |s, i| held |= bit(s != 0 and k[s] and !spent.isSet(s), i);
     }
     return held | gamepadHeld(p, @intCast(player));
 }
@@ -309,6 +331,7 @@ fn gamepadHeld(p: *const c.Player, player: usize) u16 {
     const chord = menu_chord >> @intCast(p.gamepad - 1) & 1 != 0;
     for (p.buttons, 0..) |code, i| {
         if (chord and (code == 1 + c.SDL_GAMEPAD_BUTTON_BACK or code == 1 + c.SDL_GAMEPAD_BUTTON_START)) continue;
+        if (code != 0 and code <= 32 and spent_pad[p.gamepad - 1] >> @intCast(code - 1) & 1 != 0) continue;
         held |= bit(down(g, code), i);
     }
     // the left stick steers too, the analog pad and the second gun read it themselves
@@ -518,7 +541,7 @@ const Recorder = struct {
     }
 };
 
-export fn controls_record(player: c_int, macro: c_int) void {
+pub export fn controls_record(player: c_int, macro: c_int) void {
     if (player >= 0) {
         const text = std.mem.asBytes(&cfg.players[@intCast(player)].macros[@intCast(macro)]);
         recording = .{ .player = @intCast(player), .macro = @intCast(macro), .out = .fixed(text[0 .. text.len - 1]) };
