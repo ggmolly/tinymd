@@ -20,14 +20,14 @@ fn Size(comptime s: u2) type {
 }
 
 // addressing mode classes as bitmasks over: dn an (an) (an)+ -(an) d16 d8 abs.w abs.l d16pc d8pc imm
-const ea_all = 0xfff;
-const ea_data = 0xffd;
-const ea_alt = 0x1ff;
-const ea_dalt = 0x1fd;
-const ea_malt = 0x1fc;
-const ea_ctrl = 0x7e4;
+pub const ea_all = 0xfff;
+pub const ea_data = 0xffd;
+pub const ea_alt = 0x1ff;
+pub const ea_dalt = 0x1fd;
+pub const ea_malt = 0x1fc;
+pub const ea_ctrl = 0x7e4;
 
-fn eaOk(mode: u3, reg: u3, mask: u12) bool {
+pub fn eaOk(mode: u3, reg: u3, mask: u12) bool {
     const i: u4 = if (mode < 7) mode else if (reg < 5) @as(u4, 7) + reg else return false;
     return mask >> i & 1 != 0;
 }
