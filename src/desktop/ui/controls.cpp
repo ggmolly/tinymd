@@ -371,9 +371,9 @@ void controls() {
 
 void controls_overlay() {
     if (ui_dialog()) controls_record(-1, 0);
-    if (ui_dialog() || shell.paused || ImGui::GetIO().WantTextInput) controls_grab(false);
     shell.aimed = ImGui::IsWindowHovered();
-    if (shell.aimed && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) controls_grab(true);
+    if (ui_dialog() || shell.paused || ImGui::GetIO().WantTextInput) controls_grab(false);
+    else if (shell.aimed && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) controls_grab(true);
     ImDrawList *dl = ImGui::GetWindowDrawList();
     SDL_FPoint gun;
     if (controls_aim(&gun)) {

@@ -75,6 +75,8 @@ void ui_init(SDL_Window *win, SDL_Renderer *r, const char *path) {
 // true when the interface keeps the event for itself
 bool ui_event(const SDL_Event *e) {
     if (controls_event(e)) return true;
+    // the hidden pointer of a grabbed mouse must not press the interface, a release still ends a press
+    if (SDL_GetWindowRelativeMouseMode(window) && (e->type == SDL_EVENT_MOUSE_MOTION || e->type == SDL_EVENT_MOUSE_BUTTON_DOWN || e->type == SDL_EVENT_MOUSE_WHEEL)) return true;
     ImGui_ImplSDL3_ProcessEvent(e);
     return false;
 }
