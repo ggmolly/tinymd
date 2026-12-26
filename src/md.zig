@@ -9,6 +9,7 @@ pub const Psg = @import("psg.zig").Psg;
 pub const debug = @import("debug.zig");
 pub const mixer = @import("mixer.zig");
 pub const port = @import("port.zig");
+pub const smd = @import("smd.zig");
 const Eeprom = @import("eeprom.zig").Eeprom;
 
 pub const Screen = @import("vdp.zig").Screen;
@@ -516,6 +517,10 @@ pub const Md = struct {
         debug.event(.ym, a & 3, v);
     }
 };
+
+test {
+    _ = .{ debug, smd, port, mixer, @import("eeprom.zig"), @import("vdp.zig") };
+}
 
 fn byteOf(w: u16, a: u32) u8 {
     return @truncate(if (a & 1 == 0) w >> 8 else w);
