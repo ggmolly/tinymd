@@ -99,7 +99,9 @@ void ui_states() { dialog = d_states; }
 
 // imgui closes its own dropdowns, so only the dialog is left to close or open
 void ui_menu() {
-    if (!dropdown()) dialog = dialog == closed ? d_settings : closed;
+    // esc first leaves the text box it cancels
+    const bool editing = GImGui->ActiveId && GImGui->ActiveId == GImGui->InputTextState.ID;
+    if (!dropdown() && !editing) dialog = dialog == closed ? d_settings : closed;
 }
 
 // sdl may call this from another thread, so the path travels as an event
@@ -348,6 +350,8 @@ void ui_frame() {
     // arrows and gamepads belong to the game until a menu or a dialog opens
     ImGuiIO &io = ImGui::GetIO();
     io.ConfigFlags = ImGuiConfigFlags_DockingEnable | ((dialog != closed || dropdown()) && !controls_waiting() ? ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad : 0);
+    // tab is the fast forward key: it only moves between fields in a dialog
+    GImGui->ConfigNavEnableTabbing = dialog != closed;
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
