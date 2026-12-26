@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only AND GPL-3.0-or-later
 // adapted from the vdp of BlastEm (c) 2013 Michael Pavone
 const std = @import("std");
+const debug = @import("debug.zig");
 
 pub const max_w = 347;
 pub const max_h = 588;
@@ -130,6 +131,7 @@ pub const Vdp = struct {
 
     vint: bool = false,
     hint: bool = false,
+    xint: bool = false,
     hint_counter: u8 = 0,
     vint_at: u64 = 0,
     field: bool = false,
@@ -184,6 +186,7 @@ pub const Vdp = struct {
             8...14 => if (v.regs[0] & 2 != 0) v.hv_latch else v.hv(clock.*),
             else => 0,
         };
+        if (port >= 8) debug.event(.hv, 0, r);
         v.run(bus, clock.*);
         return r;
     }
@@ -202,13 +205,20 @@ pub const Vdp = struct {
     pub fn ipl(v: *const Vdp) u3 {
         if (v.vint and v.regs[1] & 0x20 != 0) return 6;
         if (v.hint and v.regs[0] & 0x10 != 0) return 4;
+        if (v.xint and v.regs[11] & 8 != 0) return 2;
         return 0;
+    }
+
+    // a light gun saw the beam: latches the hv counter (reg 0 bit 1) and asks for interrupt 2
+    pub fn light(v: *Vdp) void {
+        if (v.regs[0] & 2 != 0) v.hv_latch = v.hv(v.cycles);
+        v.xint = true;
     }
 
     // clears whatever is asserted now, not what was acknowledged (fatal rewind)
     pub fn iack(v: *Vdp, lvl: u3) void {
-        _ = lvl;
-        if (v.vint and v.regs[1] & 0x20 != 0) v.vint = false else if (v.hint and v.regs[0] & 0x10 != 0) v.hint = false;
+        debug.event(.iack, 0, lvl);
+        if (v.vint and v.regs[1] & 0x20 != 0) v.vint = false else if (v.hint and v.regs[0] & 0x10 != 0) v.hint = false else v.xint = false;
     }
 
     pub fn z80Int(v: *const Vdp, at: u64) bool {
@@ -281,6 +291,7 @@ pub const Vdp = struct {
             if (h == 0) {
                 v.vint = true;
                 v.vint_at = v.cycles;
+                debug.event(.vint, 0, 0);
             } else if (h == 1) v.field = v.interlace() and !v.field;
         }
         if (h == 6) v.startRow();
@@ -339,6 +350,7 @@ pub const Vdp = struct {
         } else {
             v.hint = true;
             v.hint_counter = v.regs[10];
+            debug.event(.hint, 0, 0);
         }
         // vblank starts only when the counter hits the current mode's end line, so a v30 switch skips it
         v.state = switch (v.state) {
@@ -385,8 +397,10 @@ pub const Vdp = struct {
         }
     }
 
-    fn cramWrite(v: *Vdp, a: u17, value: u16) void {
+    fn cramWrite(v: *Vdp, a: u17, value: u16, by: debug.Source) void {
         const i: u6 = @truncate(a >> 1);
+        debug.access(.cram, @as(u32, i) * 2, value & 0xeee, 2, true, by);
+        debug.event(.cram, i, value & 0xeee);
         v.cram[i] = value & 0xeee;
         v.updateColor(i);
         // cram dot: the written color shows at the current pixel
@@ -394,7 +408,9 @@ pub const Vdp = struct {
         if (v.out_on and p < @as(u32, if (v.h40()) 347 else 283)) v.fb[v.out + p] = v.colors[i];
     }
 
-    fn vramByte(v: *Vdp, a: u17, b: u8) void {
+    fn vramByte(v: *Vdp, a: u17, b: u8, by: debug.Source) void {
+        debug.access(.vram, a & 0xffff, b, 1, true, by);
+        debug.event(.vram, a & 0xffff, b);
         v.vram[@as(u16, @truncate(a))] = b;
         v.satByte(a, b);
     }
@@ -447,26 +463,31 @@ pub const Vdp = struct {
         if (v.fifo_n != 0 and v.fifo[v.fifo_r].cycle <= v.cycles) {
             const e = &v.fifo[v.fifo_r];
             const wide_vram = v.regs[1] & 0x84 == 0x84;
+            const by: debug.Source = if (e.cd & 0x20 == 0) .m68k else if (mode == 0x80) .vdp else .dma;
             switch (e.cd & 0xf) {
                 1 => if (wide_vram) {
                     const a = e.address;
                     const m: u16 = @truncate((a & 0x3fc) | (a >> 1 & 0xfc01) | (a >> 9 & 2));
                     v.vram[m ^ 1] = @truncate(e.value);
+                    debug.access(.vram, m ^ 1, e.value & 0xff, 1, true, by);
                     // the sprite cache still sees the full word at the address before the remap
                     v.satByte(a, @truncate(e.value >> 8));
                     v.satByte(a ^ 1, @truncate(e.value));
                 } else {
-                    v.vramByte(e.address ^ 1, @truncate(if (e.partial) e.value >> 8 else e.value));
+                    v.vramByte(e.address ^ 1, @truncate(if (e.partial) e.value >> 8 else e.value), by);
                     if (!e.partial) {
                         e.address ^= 1;
                         e.partial = true;
                         return;
                     }
                 },
-                3 => v.cramWrite(e.address, if (e.partial) next else e.value),
+                3 => v.cramWrite(e.address, if (e.partial) next else e.value, by),
                 5 => {
                     const i = e.address >> 1 & 63;
-                    if (i < 40) v.vsram[i] = (if (e.partial) next else e.value) & 0x7ff;
+                    const value = (if (e.partial) next else e.value) & 0x7ff;
+                    if (i < 40) v.vsram[i] = value;
+                    debug.access(.vsram, @as(u32, i) * 2, value, 2, true, by);
+                    debug.event(.vsram, i, value);
                 },
                 else => if (v.cd & 6 == 0 and !e.partial and !wide_vram) {
                     e.partial = true;
@@ -478,7 +499,7 @@ pub const Vdp = struct {
             if (v.fifo_n == 0 and v.cd & 0x20 != 0 and mode == 0x80) v.dma = true;
         } else if (v.dma and mode == 0xc0) {
             if (v.fetched) {
-                v.vramByte(v.address ^ 1, @truncate(v.prefetch));
+                v.vramByte(v.address ^ 1, @truncate(v.prefetch), .vdp);
                 v.advanceDma();
                 v.fetched = false;
             } else {
@@ -535,6 +556,7 @@ pub const Vdp = struct {
 
     fn dataRead(v: *Vdp, bus: anytype, clock: *u64) u16 {
         v.clearPending();
+        debug.event(.read, v.address, v.cd);
         switch (v.cd & 0xf) {
             0, 4, 8, 0xc => {},
             else => return v.prefetch,
@@ -566,7 +588,13 @@ pub const Vdp = struct {
         v.fetched = false;
         v.read_half = false;
         if (v.cd & 1 == 0) v.read_latency = clock.* + 3 * v.slotMclk();
-        if (v.cd & 0x20 == 0 or v.regs[23] & 0xc0 == 0x80) return;
+        if (v.cd & 0x20 == 0) return;
+        debug.event(switch (v.regs[23] >> 6) {
+            2 => .fill,
+            3 => .copy,
+            else => .dma,
+        }, v.address, @as(u32, v.regs[20]) << 8 | v.regs[19]);
+        if (v.regs[23] & 0xc0 == 0x80) return;
         if (v.regs[23] & 0x80 != 0) {
             v.dma = true;
             return;
@@ -579,12 +607,14 @@ pub const Vdp = struct {
     }
 
     fn regWrite(v: *Vdp, r: u5, value: u8, at: u64) void {
+        debug.vdpReg(r, value);
         if (r >= 24) return;
         if (r == 0 and value & 2 != 0 and v.regs[0] & 2 == 0) v.hv_latch = v.hv(at);
         v.regs[r] = if (r == 7) value & 0x3f else value;
     }
 
     fn status(v: *Vdp, bus: anytype) u16 {
+        debug.event(.status, 0, 0);
         var s: u16 = bus.open_bus & 0xfc00;
         if (v.fifo_n == 0) s |= 0x200;
         if (v.fifo_n == 4) s |= 0x100;
@@ -706,14 +736,19 @@ pub const Vdp = struct {
             for (0..16) |i| {
                 const k: u5 = @intCast(i);
                 // the column right after a left window ignores scroll wrap (window bug)
-                const a = if (v.window) v.tmp_a[v.off_a +% k] else if (v.window_edge) v.tmp_a[v.off_a +% ((k -% fa) & 15)] else v.tmp_a[v.off_a -% fa +% k];
-                const b = v.tmp_b[v.off_b -% fb +% k];
-                const s = v.line[x + i];
+                const a = seen(if (v.window) 4 else 1, if (v.window) v.tmp_a[v.off_a +% k] else if (v.window_edge) v.tmp_a[v.off_a +% ((k -% fa) & 15)] else v.tmp_a[v.off_a -% fa +% k]);
+                const b = seen(2, v.tmp_b[v.off_b -% fb +% k]);
+                const s = seen(8, v.line[x + i]);
                 v.comp[border_l + x + i] = if (masked and i < 8) (if (sh) 0x40 else 0) else if (v.dbg == 0) mix(sh, s, a, b, bg) else v.debugMix(sh, s, a, b, bg);
             }
         }
         v.off_a +%= 16;
         v.off_b +%= 16;
+    }
+
+    // a layer hidden by the debugger keeps only its priority bit, which shadows depend on
+    fn seen(layer: u8, px: u8) u8 {
+        return if (debug.on and debug.hide & layer != 0) px & 0x40 else px;
     }
 
     // layer priority; with shadow/highlight the result carries 0x40 shadow or 0x80 highlight

@@ -15,27 +15,39 @@ pub fn main(init: std.process.Init) !void {
     const region = if (args.len > 4) std.meta.stringToEnum(core.Region, args[4]) orelse .auto else .auto;
 
     const md = try init.gpa.create(core.Md);
-    md.init(rom, region);
-    md.six_button = std.mem.eql(u8, init.environ_map.get("TINYMD_PAD") orelse "", "6");
+    const six = std.mem.eql(u8, init.environ_map.get("TINYMD_PAD") orelse "", "6");
+    md.init(rom, .{ .region = region, .ports = @splat(if (six) .pad6 else .pad3) });
     if (args.len > 2 and std.mem.eql(u8, args[2], "scenes")) return scenes(init, md, args[3..]);
     const frames = if (args.len > 2) try std.fmt.parseInt(u32, args[2], 10) else 600;
     const every = if (args.len > 5) try std.fmt.parseInt(u32, args[5], 10) else 0;
     const start = if (args.len > 6) try std.fmt.parseInt(u32, args[6], 10) else 0;
     var samples: usize = 0;
+    var sound = std.hash.Fnv1a_64.init();
+    var video = std.hash.Fnv1a_64.init();
     for (1..frames + 1) |f| {
-        md.pads[0].start = start != 0 and f >= start and f < start + 5;
+        hold(md, .{ .start = start != 0 and f >= start and f < start + 5 });
         md.runFrame();
         samples += md.audio().len;
+        sound.update(std.mem.sliceAsBytes(md.audio()));
+        hashScreen(&video, md.screen(true));
         if (every != 0 and f % every == 0) try dump(init, md, try std.fmt.allocPrint(init.arena.allocator(), "{s}.{d}.ppm", .{ args[3], f }));
     }
 
     const s = md.screen(true);
     var hash = std.hash.Fnv1a_64.init();
-    for (0..s.height) |y| hash.update(std.mem.sliceAsBytes(s.pixels[y * s.stride ..][0..s.width]));
-    std.debug.print("frames {d}  {d}x{d}  hash {x:0>16}  audio {d} samples\n", .{ frames, s.width, s.height, hash.final(), samples });
+    hashScreen(&hash, s);
+    std.debug.print("frames {d}  {d}x{d}  hash {x:0>16}  audio {d} samples  all frames: sound {x:0>16} video {x:0>16}\n", .{ frames, s.width, s.height, hash.final(), samples, sound.final(), video.final() });
 
     if (args.len > 3) try dump(init, md, args[3]);
     report(md);
+}
+
+fn hold(md: *core.Md, b: core.Buttons) void {
+    md.input.pads[0] = @as(u12, @bitCast(b));
+}
+
+fn hashScreen(hash: *std.hash.Fnv1a_64, s: core.Screen) void {
+    for (0..s.height) |y| hash.update(std.mem.sliceAsBytes(s.pixels[y * s.stride ..][0..s.width]));
 }
 
 fn dump(init: std.process.Init, md: *core.Md, path: []const u8) !void {
@@ -68,7 +80,7 @@ fn scenes(init: std.process.Init, md: *core.Md, args: []const [:0]const u8) !voi
     const ram = &md.ram;
     for (0..5000) |_| {
         // right stays held while the hashed scene is shown, the rom steps once per press
-        md.pads[0].right = ram[10] != 0 and std.mem.readInt(u16, ram[4..6], .big) == last;
+        hold(md, .{ .right = ram[10] != 0 and std.mem.readInt(u16, ram[4..6], .big) == last });
         md.runFrame();
         if (!std.mem.eql(u8, ram[0..4], "TMDR")) continue;
         const scene = std.mem.readInt(u16, ram[4..6], .big);

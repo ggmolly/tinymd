@@ -11,12 +11,12 @@ export fn romPtr() [*]u8 {
 }
 
 export fn start(len: u32, region: u32, six: bool) void {
-    md.init(rom[0..len], @fromBackingInt(@intCast(region)));
-    md.six_button = six;
+    md.init(rom[0..len], .{ .region = @fromBackingInt(@intCast(region)) });
+    setSix(six);
 }
 
 export fn setSix(six: bool) void {
-    md.six_button = six;
+    md.cfg.ports = @splat(if (six) .pad6 else .pad3);
 }
 
 export fn reset() void {
@@ -24,7 +24,8 @@ export fn reset() void {
 }
 
 export fn frame(p1: u32, p2: u32) void {
-    md.pads = .{ @bitCast(@as(u12, @truncate(p1))), @bitCast(@as(u12, @truncate(p2))) };
+    md.input.pads[0] = @truncate(p1);
+    md.input.pads[4] = @truncate(p2);
     md.runFrame();
 }
 

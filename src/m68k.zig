@@ -386,6 +386,7 @@ pub fn M68k(comptime Bus: type) type {
 
         // group 1/2 frame, interrupts acknowledge after pushing the low pc word
         fn exception(cpu: *Cpu, vec: u8, ret: u32, lvl: ?u3) Fault!void {
+            if (@hasDecl(Bus, "exception")) cpu.bus.exception(vec);
             const old = cpu.sr;
             var sr = (old | S) & ~@as(u16, T);
             if (lvl) |l| sr = sr & ~@as(u16, 0x700) | @as(u16, l) << 8;
@@ -427,6 +428,7 @@ pub fn M68k(comptime Bus: type) type {
         }
 
         fn groupZero(cpu: *Cpu) Fault!void {
+            if (@hasDecl(Bus, "exception")) cpu.bus.exception(3);
             cpu.idle(8);
             const old = cpu.sr;
             cpu.setSr((old | S) & ~@as(u16, T));

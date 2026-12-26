@@ -6,73 +6,27 @@ pub const Z80 = @import("z80.zig").Z80;
 pub const Vdp = @import("vdp.zig").Vdp;
 pub const Ym2612 = @import("ym2612.zig").Ym2612;
 pub const Psg = @import("psg.zig").Psg;
+pub const debug = @import("debug.zig");
+pub const mixer = @import("mixer.zig");
+pub const port = @import("port.zig");
+const Eeprom = @import("eeprom.zig").Eeprom;
 
 pub const Screen = @import("vdp.zig").Screen;
+pub const Buttons = port.Buttons;
 
-pub const Region = enum { auto, jp, us, eu };
+pub const Region = enum(u8) { auto, jp, us, eu };
 
-// bit order matches the pad's wiring so reads are plain shifts
-pub const Buttons = packed struct(u12) {
-    up: bool = false,
-    down: bool = false,
-    left: bool = false,
-    right: bool = false,
-    b: bool = false,
-    c: bool = false,
-    a: bool = false,
-    start: bool = false,
-    z: bool = false,
-    y: bool = false,
-    x: bool = false,
-    mode: bool = false,
+// what the player sets up, kept when a save state is loaded
+pub const Config = struct {
+    region: Region = .auto,
+    ports: [2]port.Device = .{ .pad3, .pad3 },
+    sound: mixer.Config = .{},
 };
 
 const mclk_ntsc = 53_693_175;
 const mclk_pal = 53_203_424;
 const m68k_cycle = 7;
 const z80_cycle = 15;
-const ym_cycle = 42;
-const psg_cycle = 240;
-const max_samples = 1200;
-
-const Pad = struct {
-    th: u8 = 0,
-    count: u8 = 0,
-    th_time: u64 = 0,
-    th_ready: u64 = 0,
-
-    fn sync(p: *Pad, now: u64) void {
-        // six button pads forget their th pulse count after ~1.5 ms
-        if (now -% p.th_time > 80_000) p.count = 0;
-    }
-
-    fn write(p: *Pad, data: u8, ctrl: u8, six: bool, now: u64) void {
-        p.sync(now);
-        const th = if (ctrl & 0x40 != 0) data & 0x40 else 0x40;
-        if (ctrl & 0x40 != 0) {
-            p.th_ready = 0;
-            if (six and th != 0 and p.th == 0 and p.count < 8) {
-                p.count += 2;
-                p.th_time = now;
-            }
-        } else if (p.th == 0) p.th_ready = now + 172;
-        p.th = th;
-    }
-
-    fn read(p: *Pad, buttons: Buttons, now: u64) u8 {
-        p.sync(now);
-        const b: u12 = @bitCast(buttons);
-        var step = p.count | p.th >> 6;
-        if (now < p.th_ready) step &= ~@as(u8, 1);
-        const low: u12 = switch (step) {
-            4 => (b >> 2 & 0x30) | 0x0f,
-            6 => b >> 2 & 0x30,
-            7 => (b & 0x30) | (b >> 8 & 0x0f),
-            else => if (step & 1 != 0) b & 0x3f else (b & 0x03) | (b >> 2 & 0x30) | 0x0c,
-        };
-        return (p.th | 0x3f) & ~@as(u8, @truncate(low));
-    }
-};
 
 // the z80 side of the console: its cpu, ram and the window into 68000 space
 const Sub = struct {
@@ -89,7 +43,7 @@ const Sub = struct {
 
     fn run(s: *Sub, until: u64) void {
         while (s.clock < until) {
-            if (s.busreq or s.reset) s.clock = until else s.cpu.step(s);
+            if (s.busreq or s.reset) s.clock = until else if (debug.execZ80()) return else s.cpu.step(s);
         }
     }
 
@@ -111,7 +65,10 @@ const Sub = struct {
             3 => if (a < 0x6100) {
                 s.bank = (s.bank >> 1 | @as(u32, v & 1) << 23) & 0xff8000;
             } else if (a & 0xffe0 == 0x7f00) md.vdpWrite(a, @as(u16, v) * 0x0101, md.stall()),
-            else => if (md.bankAddr(a)) |b| md.store8(b, v, &s.clock),
+            else => if (md.bankAddr(a)) |b| {
+                debug.access(.m68k, b, v, 1, true, .z80);
+                md.store8(b, v, &s.clock);
+            },
         }
     }
 
@@ -121,9 +78,12 @@ const Sub = struct {
     }
     pub fn read(s: *Sub, a: u16) u8 {
         defer s.clock += 3 * z80_cycle;
-        return s.load(a);
+        const v = s.load(a);
+        debug.access(.z80, a, v, 1, false, .z80);
+        return v;
     }
     pub fn write(s: *Sub, a: u16, v: u8) void {
+        debug.access(.z80, a, v, 1, true, .z80);
         s.store(a, v);
         s.clock += 3 * z80_cycle;
     }
@@ -168,18 +128,18 @@ pub const Md = struct {
     psg: Psg = .{},
     ram: [0x10000]u8 = @splat(0),
     rom: []const u8 = &.{},
+    cfg: Config = .{},
     clock: u64 = 0,
     refresh: u64 = 0,
     last_sync: u64 = 0,
     open_bus: u16 = 0,
     bank_waits: u8 = 0,
     pal: bool = false,
-    version: u8 = 0,
 
-    pads: [2]Buttons = .{ .{}, .{} },
-    six_button: bool = false,
-    pad: [2]Pad = .{ .{}, .{} },
-    io: [16]u8 = @splat(0),
+    input: port.Input = .{},
+    ports: port.Ports = .{},
+    mixer: mixer.Mixer = .{},
+    eeprom: Eeprom = .{},
 
     banks: [8]u8 = @splat(0),
     ssf2: bool = false,
@@ -190,26 +150,14 @@ pub const Md = struct {
     sram_wp: bool = false,
     sram_dirty: bool = false,
 
-    audio_clock: u64 = 0,
-    psg_clock: u64 = 0,
-    ym_phase: u8 = 0,
-    ym_acc: [2]i32 = .{ 0, 0 },
-    psg_acc: i32 = 0,
-    psg_n: i32 = 0,
-    psg_dc: i32 = 0,
-    samples: [max_samples][2]i16 = undefined,
-    nsamples: usize = 0,
-
-    pub fn init(md: *Md, rom: []const u8, region: Region) void {
+    pub fn init(md: *Md, rom: []const u8, cfg: Config) void {
         // defaults stay zero so this compiles to a memset, the rest of power-on state is set here
-        md.* = .{ .rom = rom };
+        md.* = .{ .rom = rom, .cfg = cfg };
         md.layout = comptime std.hash.Fnv1a_64.hash(layoutOf(Md));
-        for (&md.pad) |*p| p.th = 0x40;
         for (&md.banks, 0..) |*b, i| b.* = @intCast(i);
-        for ([_]u4{ 7, 0xa, 0xd }) |r| md.io[r] = 0xff;
-        const r = if (region == .auto) detectRegion(rom) else region;
+        const r = if (cfg.region == .auto) detectRegion(rom) else cfg.region;
         md.pal = r == .eu;
-        md.version = @as(u8, if (r == .jp) 0x20 else 0xa0) | @as(u8, if (md.pal) 0x40 else 0);
+        md.ports.init(rom, @as(u8, if (r == .jp) 0x20 else 0xa0) | @as(u8, if (md.pal) 0x40 else 0));
         md.vdp.init(md.pal);
         md.ssf2 = rom.len > 0x400000 or (rom.len >= 0x108 and std.mem.eql(u8, rom[0x100..0x108], "SEGA SSF"));
         if (rom.len >= 0x1bc and rom[0x1b0] == 'R' and rom[0x1b1] == 'A') {
@@ -220,6 +168,7 @@ pub const Md = struct {
             md.sram_end = 0x20ffff;
         }
         md.sram_on = rom.len <= md.sram_start;
+        md.eeprom = .detect(rom);
         md.reset();
     }
 
@@ -231,10 +180,12 @@ pub const Md = struct {
         md.cpu.reset(md);
     }
 
+    // the debugger can end it early, the next call goes on from there
     pub fn runFrame(md: *Md) void {
-        md.nsamples = 0;
+        md.mixer.n = 0;
         const frame = md.vdp.frame;
         while (md.vdp.frame == frame) {
+            if (debug.exec()) break;
             md.cpu.step(md);
             md.sync();
         }
@@ -246,7 +197,7 @@ pub const Md = struct {
     }
 
     pub fn audio(md: *const Md) []const [2]i16 {
-        return md.samples[0..md.nsamples];
+        return md.mixer.samples[0..md.mixer.n];
     }
 
     pub fn mclk(md: *const Md) f64 {
@@ -254,11 +205,11 @@ pub const Md = struct {
     }
 
     pub fn sampleRate(md: *const Md) f64 {
-        return md.mclk() / (24 * ym_cycle);
+        return md.mclk() / mixer.divider;
     }
 
     pub fn saveRam(md: *Md) []u8 {
-        return md.sram[0 .. (md.sram_end & 0xffff) + 1];
+        return md.sram[0..if (md.eeprom.size != 0) md.eeprom.size else (md.sram_end & 0xffff) + 1];
     }
 
     pub fn saveState(md: *const Md) []const u8 {
@@ -269,43 +220,22 @@ pub const Md = struct {
         if (state.len != @sizeOf(Md)) return false;
         if (!std.mem.eql(u8, state[@offsetOf(Md, "layout")..][0..8], std.mem.asBytes(&md.layout))) return false;
         const rom = md.rom;
+        const cfg = md.cfg;
         @memcpy(std.mem.asBytes(md), state);
         md.rom = rom;
+        md.cfg = cfg;
         return true;
     }
 
     // catch up the lazy chips: vdp first so the z80 sees interrupts at their exact time
     fn sync(md: *Md) void {
         if (md.clock >= md.vdp.next_event) md.vdp.run(md, md.clock);
+        if (md.ports.beam != 0 and md.clock >= md.ports.beam) md.ports.seeBeam(md);
         md.sub.run(md.clock);
     }
 
     fn syncAudio(md: *Md, until: u64) void {
-        while (md.audio_clock + ym_cycle <= until) {
-            const out = md.ym.clock();
-            md.ym_acc[0] += out[0];
-            md.ym_acc[1] += out[1];
-            md.audio_clock += ym_cycle;
-            while (md.psg_clock + psg_cycle <= md.audio_clock) {
-                md.psg_acc += md.psg.tick();
-                md.psg_n += 1;
-                md.psg_clock += psg_cycle;
-            }
-            md.ym_phase += 1;
-            if (md.ym_phase < 24) continue;
-            // levels match blastem's fm/psg balance, the psg is unipolar so its dc is tracked and removed
-            const psg = @divTrunc(md.psg_acc * 4, @max(md.psg_n, 1) * 7);
-            md.psg_dc += psg - (md.psg_dc >> 8);
-            if (md.nsamples < max_samples) {
-                for (&md.samples[md.nsamples], md.ym_acc) |*s, fm|
-                    s.* = @intCast(std.math.clamp(fm * 7 + psg - (md.psg_dc >> 8), -32768, 32767));
-                md.nsamples += 1;
-            }
-            md.ym_phase = 0;
-            md.ym_acc = .{ 0, 0 };
-            md.psg_acc = 0;
-            md.psg_n = 0;
-        }
+        md.mixer.run(&md.ym, &md.psg, &md.cfg.sound, until);
     }
 
     // 68000 bus: each access is 4 cycles plus waits, devices latch at the end of the cycle (as blastem)
@@ -315,21 +245,26 @@ pub const Md = struct {
     pub fn read8(md: *Md, a: u32) u8 {
         md.access();
         defer md.settle(a);
-        return md.load8(a, &md.clock);
+        const v = md.load8(a, &md.clock);
+        debug.access(.m68k, a, v, 1, false, .m68k);
+        return v;
     }
     pub fn read16(md: *Md, a: u32) u16 {
         md.access();
         defer md.settle(a);
         md.open_bus = md.load16(a, &md.clock);
+        debug.access(.m68k, a, md.open_bus, 2, false, .m68k);
         return md.open_bus;
     }
     pub fn write8(md: *Md, a: u32, v: u8) void {
         md.access();
+        debug.access(.m68k, a, v, 1, true, .m68k);
         md.store8(a, v, &md.clock);
         md.settle(a);
     }
     pub fn write16(md: *Md, a: u32, v: u16) void {
         md.access();
+        debug.access(.m68k, a, v, 2, true, .m68k);
         md.store16(a, v, &md.clock);
         md.settle(a);
     }
@@ -345,6 +280,9 @@ pub const Md = struct {
         md.vdp.iack(level);
         // vpa autovector cycle waits for the e clock (cpu clock / 10): 9 to 18 clocks (fx68k vma logic)
         md.clock += (9 + (11 - md.clock / m68k_cycle % 10) % 10) * m68k_cycle;
+    }
+    pub fn exception(_: *Md, vec: u8) void {
+        debug.exception(vec);
     }
 
     // dram refresh steals 2 cycles every 128 (blastem model)
@@ -372,7 +310,9 @@ pub const Md = struct {
     }
 
     pub fn dmaRead(md: *Md, a: u32) u16 {
-        return md.load16(a & 0xfffffe, &md.clock);
+        const v = md.load16(a & 0xfffffe, &md.clock);
+        debug.access(.m68k, a, v, 2, false, .dma);
+        return v;
     }
 
     fn load16(md: *Md, a: u32, clock: *u64) u16 {
@@ -385,8 +325,13 @@ pub const Md = struct {
                 @as(u16, md.ctrlRead(a)) << 8,
             0xc0...0xdf => md.vdpRead(a, clock),
             0xe0...0xff => std.mem.readInt(u16, md.ram[a & 0xfffe ..][0..2], .big),
-            else => md.floating(),
+            else => md.unmapped(a),
         };
+    }
+
+    fn unmapped(md: *const Md, a: u32) u16 {
+        debug.alert(.unmapped_read, a);
+        return md.floating();
     }
 
     // unmapped reads see the prefetched opcode's high byte, the low byte reads 0 (gen-hw.txt)
@@ -409,7 +354,10 @@ pub const Md = struct {
             0xa1 => if (a & 0xffe0 == 0) md.ioWrite(a, @truncate(v), clock.*) else md.ctrlWrite(a, @truncate(v >> 8)),
             0xc0...0xdf => md.vdpWrite(a, v, clock),
             0xe0...0xff => std.mem.writeInt(u16, md.ram[a & 0xfffe ..][0..2], v, .big),
-            else => md.cartWrite(a | 1, @truncate(v)),
+            else => {
+                md.eepromWrite(a, v, 0xffff);
+                md.cartWrite(a | 1, @truncate(v));
+            },
         }
     }
 
@@ -419,8 +367,15 @@ pub const Md = struct {
             0xa1 => if (a & 0xffe0 == 0) md.ioWrite(a, v, clock.*) else md.ctrlWrite(a, v),
             0xc0...0xdf => md.vdpWrite(a, @as(u16, v) * 0x0101, clock),
             0xe0...0xff => md.ram[a & 0xffff] = v,
-            else => md.cartWrite(a, v),
+            else => {
+                md.eepromWrite(a, @as(u16, v) * 0x0101, if (a & 1 == 0) 0xff00 else 0x00ff);
+                md.cartWrite(a, v);
+            },
         }
+    }
+
+    fn eepromWrite(md: *Md, a: u32, v: u16, mask: u16) void {
+        if (md.eeprom.size != 0 and md.eeprom.write(&md.sram, a & ~@as(u32, 1), v, mask)) md.sram_dirty = true;
     }
 
     fn sramMapped(md: *const Md, a: u32) bool {
@@ -428,13 +383,17 @@ pub const Md = struct {
     }
 
     fn cartRead(md: *const Md, a: u32) u16 {
+        if (md.eeprom.size != 0) if (md.eeprom.read(a & ~@as(u32, 1), md.open_bus)) |v| return v;
+        if (md.ports.jcart and a >= 0x380000) return md.ports.readCart(&md.input);
         if (md.sramMapped(a)) return std.mem.readInt(u16, md.sram[a & 0xfffe ..][0..2], .big);
         const off = @as(u32, md.banks[a >> 19]) << 19 | (a & 0x7fffe);
-        return if (off + 1 < md.rom.len) std.mem.readInt(u16, md.rom[off..][0..2], .big) else md.floating();
+        return if (off + 1 < md.rom.len) std.mem.readInt(u16, md.rom[off..][0..2], .big) else md.unmapped(a);
     }
 
     fn cartWrite(md: *Md, a: u32, v: u8) void {
-        if (md.sram_wp or !md.sramMapped(a) or a > 0x3fffff) return;
+        if (md.ports.jcart and a >= 0x380000 and a < 0x400000) return md.ports.writeCart(v);
+        if (md.sram_wp or !md.sramMapped(a) or a > 0x3fffff)
+            return debug.alert(if (a > 0x3fffff) .unmapped_write else .rom_write, a);
         md.sram[a & 0xffff] = v;
         md.sram_dirty = true;
     }
@@ -446,7 +405,10 @@ pub const Md = struct {
     // the z80 bus costs the 68000 one wait state, and floats unless the bus was granted
     fn zRead(md: *Md, a: u32) ?u8 {
         md.clock += m68k_cycle;
-        if (!md.zBusOwned()) return null;
+        if (!md.zBusOwned()) {
+            debug.alert(.z80_bus, a);
+            return null;
+        }
         return switch (a >> 13 & 7) {
             0, 1 => md.sub.ram[a & 0x1fff],
             2 => md.ymRead(md.clock, @truncate(a)),
@@ -456,7 +418,7 @@ pub const Md = struct {
 
     fn zWrite(md: *Md, a: u32, v: u8) void {
         md.clock += m68k_cycle;
-        if (!md.zBusOwned()) return;
+        if (!md.zBusOwned()) return debug.alert(.z80_bus, a);
         switch (a >> 13 & 7) {
             0, 1 => md.sub.ram[a & 0x1fff] = v,
             2 => md.ymWrite(md.clock, @truncate(a), v),
@@ -482,31 +444,11 @@ pub const Md = struct {
     }
 
     fn ioRead(md: *Md, a: u32, now: u64) u8 {
-        const r = a >> 1 & 0xf;
-        return switch (r) {
-            0 => md.version,
-            1, 2, 3 => {
-                const mask = 0x80 | md.io[r + 3];
-                const pins = if (r == 3) 0x7f else md.pad[r - 1].read(md.pads[r - 1], now);
-                return (md.io[r] & mask) | (pins & ~mask);
-            },
-            else => md.io[r],
-        };
+        return md.ports.read(&md.cfg.ports, &md.input, a, now);
     }
 
     fn ioWrite(md: *Md, a: u32, v: u8, now: u64) void {
-        const r = a >> 1 & 0xf;
-        switch (r) {
-            1...6 => {
-                md.io[r] = v;
-                const p = (r - 1) % 3;
-                if (p < 2) md.pad[p].write(md.io[p + 1], md.io[p + 4], md.six_button, now);
-            },
-            7, 0xa, 0xd => md.io[r] = v,
-            // s-ctrl: bps1 bps0 sin sout rint are r/w, rerr rrdy tful are status (sega manual, blastem)
-            9, 0xc, 0xf => md.io[r] = v & 0xf8,
-            else => {},
-        }
+        md.ports.write(&md.cfg.ports, a, v, now);
     }
 
     fn ctrlRead(md: *Md, a: u32) u8 {
@@ -516,9 +458,13 @@ pub const Md = struct {
 
     fn ctrlWrite(md: *Md, a: u32, v: u8) void {
         switch (a & 0xffff) {
-            0x1100 => md.sub.busreq = v & 1 != 0,
+            0x1100 => {
+                md.sub.busreq = v & 1 != 0;
+                debug.event(.busreq, 0, v & 1);
+            },
             0x1200 => {
                 const held = v & 1 == 0;
+                debug.event(.z80_reset, 0, v & 1);
                 if (held and !md.sub.reset) {
                     md.sub.cpu.reset();
                     md.syncAudio(md.clock);
@@ -541,20 +487,21 @@ pub const Md = struct {
     }
 
     fn vdpRead(md: *Md, a: u32, clock: *u64) u16 {
-        const port: u5 = @truncate(a);
-        if (port >= 0x10) return md.open_bus;
-        return md.vdp.read(md, clock, port & 0x1e);
+        const reg: u5 = @truncate(a);
+        if (reg >= 0x10) return md.open_bus;
+        return md.vdp.read(md, clock, reg & 0x1e);
     }
 
     fn vdpWrite(md: *Md, a: u32, v: u16, clock: *u64) void {
-        const port: u5 = @truncate(a);
-        switch (port) {
-            0x00...0x0f, 0x1c...0x1f => md.vdp.write(md, clock, port & 0x1e, v),
+        const reg: u5 = @truncate(a);
+        switch (reg) {
+            0x00...0x0f, 0x1c...0x1f => md.vdp.write(md, clock, reg & 0x1e, v),
             0x10...0x17 => {
                 md.syncAudio(clock.*);
                 md.psg.write(@truncate(v));
+                debug.event(.psg, 0, v & 0xff);
             },
-            else => {},
+            else => debug.alert(.vdp_port, a),
         }
     }
 
@@ -566,6 +513,7 @@ pub const Md = struct {
     fn ymWrite(md: *Md, now: u64, a: u16, v: u8) void {
         md.syncAudio(now);
         md.ym.write(@truncate(a), v);
+        debug.event(.ym, a & 3, v);
     }
 };
 

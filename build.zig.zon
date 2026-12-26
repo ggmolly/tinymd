@@ -7,6 +7,10 @@
             .hash = "sdl-0.6.2+3.4.22-SDL--knSqQHM1d7ZCdXNMmiDwu60a6WPrVQsdOg7CStx",
             .lazy = true,
         },
+        .imgui = .{
+            .url = "https://github.com/ocornut/imgui/archive/refs/tags/v1.93.1-docking.tar.gz",
+            .hash = "N-V-__8AAMzliQDSpPwPtRkvhHZc8Xr45FKo-26m29zWVbkO",
+        },
     },
     .minimum_zig_version = "0.17.1",
     .paths = .{""},

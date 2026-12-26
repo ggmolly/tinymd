@@ -5,12 +5,11 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
 
     // desktop player
-    const sdl_h = b.addWriteFiles().add("sdl.h", "#include <SDL3/SDL.h>\n");
-    const sdl = b.addTranslateC(.{ .root_source_file = sdl_h, .target = target, .optimize = optimize });
+    const sdl = b.addTranslateC(.{ .root_source_file = b.path("src/desktop/ui/ui.h"), .target = target, .optimize = optimize });
     const exe = b.addExecutable(.{
         .name = "tinymd",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/main.zig"),
+            .root_source_file = b.path("src/desktop/main.zig"),
             .target = target,
             .optimize = optimize,
             .link_libc = true,
@@ -19,8 +18,8 @@ pub fn build(b: *std.Build) void {
             .strip = if (optimize == .small) true else null,
             .unwind_tables = if (optimize == .small and target.result.os.tag != .windows) .none else null,
             .imports = &.{
-                .{ .name = "md", .module = core(b, target, optimize) },
-                .{ .name = "sdl", .module = sdl.createModule() },
+                .{ .name = "md", .module = core(b, target, optimize, true) },
+                .{ .name = "c", .module = sdl.createModule() },
             },
         }),
     });
@@ -52,6 +51,11 @@ pub fn build(b: *std.Build) void {
         sdl.linkSystemLibrary("SDL3", .{});
         exe.root_module.linkSystemLibrary("SDL3", .{});
     }
+    exe.link_gc_sections = true;
+    const imgui = b.dependency("imgui", .{});
+    exe.root_module.addIncludePath(imgui.path("."));
+    exe.root_module.addCSourceFiles(.{ .root = b.path("src/desktop/ui"), .files = ui_files, .flags = ui_flags });
+    exe.root_module.addCSourceFiles(.{ .root = imgui.path("."), .files = imgui_files, .flags = ui_flags });
     b.installArtifact(exe);
     const run = b.addRunArtifact(exe);
     run.addPassthruArgs();
@@ -63,7 +67,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/web.zig"),
         .target = wasm_target,
         .optimize = .ReleaseSmall,
-        .imports = &.{.{ .name = "md", .module = core(b, wasm_target, .ReleaseSmall) }},
+        .imports = &.{.{ .name = "md", .module = core(b, wasm_target, .ReleaseSmall, false) }},
     }) });
     wasm.entry = .disabled;
     wasm.rdynamic = true;
@@ -78,9 +82,14 @@ pub fn build(b: *std.Build) void {
     web.dependOn(&b.addInstallFile(b.path("web/index.html"), "web/index.html").step);
 
     // developer tools: cpu test suites, chip diff tests, headless runner, accuracy test rom
-    tool(b, "test-m68k", "Run the SingleStepTests 68000 suite", "test/m68k.zig", core(b, target, .ReleaseFast));
-    tool(b, "test-z80", "Run the SingleStepTests Z80 suite and zexall", "test/z80.zig", core(b, target, .ReleaseFast));
-    tool(b, "headless", "Run a ROM without a window: headless <rom> [frames] [out.ppm]", "test/headless.zig", core(b, target, .ReleaseFast));
+    tool(b, "test-m68k", "Run the SingleStepTests 68000 suite", "test/m68k.zig", core(b, target, .ReleaseFast, false));
+    tool(b, "test-z80", "Run the SingleStepTests Z80 suite and zexall", "test/z80.zig", core(b, target, .ReleaseFast, false));
+    tool(b, "headless", "Run a ROM without a window: headless <rom> [frames] [out.ppm]", "test/headless.zig", core(b, target, .ReleaseFast, false));
+
+    // unit tests written next to the code, the core has its debugger hooks on
+    const unit = b.step("test", "Run the unit tests of the core and the desktop player");
+    unit.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = core(b, target, optimize, true) })).step);
+    unit.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = exe.root_module })).step);
 
     // ym2612 lockstep test against the gate level core of Nuked-MD
     const fm = b.addTranslateC(.{ .root_source_file = b.path("refs/emu/Nuked-MD/fm.h"), .target = target, .optimize = .ReleaseFast });
@@ -89,7 +98,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = .ReleaseFast,
         .link_libc = true,
-        .imports = &.{ .{ .name = "md", .module = core(b, target, .ReleaseFast) }, .{ .name = "c", .module = fm.createModule() } },
+        .imports = &.{ .{ .name = "md", .module = core(b, target, .ReleaseFast, false) }, .{ .name = "c", .module = fm.createModule() } },
     }) });
     ym.root_module.addCSourceFile(.{ .file = b.path("refs/emu/Nuked-MD/fm.c"), .flags = &.{"-O3"} });
     const run_ym = b.addRunArtifact(ym);
@@ -126,9 +135,19 @@ fn m68kRom(b: *std.Build, name: []const u8, inc: []const []const u8) std.Build.L
     return objcopy.addOutputFileArg(b.fmt("{s}.raw", .{name}));
 }
 
+const ui_files: []const []const u8 = &.{ "ui.cpp", "controls.cpp", "cpu.cpp", "log.cpp", "memory.cpp", "play.cpp", "sound.cpp", "video.cpp" };
+const imgui_files: []const []const u8 = &.{ "imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp", "backends/imgui_impl_sdl3.cpp", "backends/imgui_impl_sdlrenderer3.cpp" };
+// built for size, without the parts of imgui the interface never uses
+const ui_flags: []const []const u8 = &.{
+    "-Oz",                               "-Wno-c23-extensions",            "-fno-exceptions",                         "-fno-rtti",
+    "-fno-threadsafe-statics",           "-ffunction-sections",            "-fdata-sections",                         "-fvisibility=hidden",
+    "-DIMGUI_DEFINE_MATH_OPERATORS",     "-DIMGUI_DISABLE_DEMO_WINDOWS",   "-DIMGUI_DISABLE_DEBUG_TOOLS",             "-DIMGUI_DISABLE_DEFAULT_FONT",
+    "-DIMGUI_DISABLE_OBSOLETE_FUNCTIONS", "-DIMGUI_DISABLE_FILE_FUNCTIONS", "-DIMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS",
+};
+
 // sdl parts tinymd never touches: d3d11/metal + software renderers stay, gl/vulkan/gpu stacks go
 const sdl_trim: []const []const u8 = &.{
-    "-DSDL_CAMERA_DISABLED=1",   "-DSDL_HAPTIC_DISABLED=1",   "-DSDL_POWER_DISABLED=1",     "-DSDL_DIALOG_DISABLED=1",
+    "-DSDL_CAMERA_DISABLED=1",   "-DSDL_HAPTIC_DISABLED=1",   "-DSDL_POWER_DISABLED=1",
     "-DSDL_GPU_DISABLED=1",      "-USDL_VIDEO_RENDER_GPU",    "-USDL_VIDEO_RENDER_D3D",     "-USDL_VIDEO_RENDER_D3D12",
     "-USDL_VIDEO_RENDER_VULKAN", "-USDL_VIDEO_RENDER_OGL",    "-USDL_VIDEO_RENDER_OGL_ES2", "-USDL_VIDEO_VULKAN",
     "-USDL_VIDEO_OPENGL",        "-USDL_VIDEO_OPENGL_ES2",    "-USDL_VIDEO_OPENGL_WGL",     "-USDL_VIDEO_OPENGL_CGL",
@@ -141,8 +160,13 @@ const sdl_trim: []const []const u8 = &.{
 // lean drops yuv, rle and palette blits; the rest keeps the software renderer and its fast blits
 const sdl_macros: []const []const u8 = &.{ "__RESHARPER__", "SDL_LEAN_AND_MEAN", "SDL_VIDEO_RENDER_SW", "SDL_HAVE_BLIT_A", "SDL_HAVE_BLIT_N", "SDL_HAVE_BLIT_AUTO" };
 
-fn core(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) *std.Build.Module {
-    return b.createModule(.{ .root_source_file = b.path("src/md.zig"), .target = target, .optimize = optimize });
+// debug adds the hooks of src/debug.zig, only the desktop player needs them
+fn core(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, debug: bool) *std.Build.Module {
+    const options = b.addOptions();
+    options.addOption(bool, "debug", debug);
+    const md = b.createModule(.{ .root_source_file = b.path("src/md.zig"), .target = target, .optimize = optimize });
+    md.addOptions("options", options);
+    return md;
 }
 
 fn tool(b: *std.Build, name: []const u8, desc: []const u8, path: []const u8, md: *std.Build.Module) void {
