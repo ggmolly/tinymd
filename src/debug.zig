@@ -99,7 +99,7 @@ pub inline fn event(kind: Event, addr: u32, value: u32) void {
 
 // a word enters the vdp fifo, it is written some slots later
 pub inline fn queued() void {
-    if (on and want.events) events.queued();
+    if (on and (want.events or want.mem)) events.queued();
 }
 
 pub inline fn alert(kind: Alert, addr: u32) void {

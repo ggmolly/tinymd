@@ -200,7 +200,7 @@ static void actions(const Area &area, Uint32 from, Uint32 to) {
     if (!ImGui::BeginPopup("actions")) return;
     const bool code = area.space == SPACE_M68K || area.space == SPACE_Z80;
     int kind = 0;
-    if (ImGui::MenuItem("Break on read", nullptr, false, area.space >= 0)) kind = BREAK_READ;
+    if (ImGui::MenuItem("Break on read", nullptr, false, code)) kind = BREAK_READ;
     if (ImGui::MenuItem("Break on write", nullptr, false, area.space >= 0)) kind = BREAK_WRITE;
     if (ImGui::MenuItem("Break on execution", nullptr, false, code)) kind = BREAK_EXEC;
     if (kind) {

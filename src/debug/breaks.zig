@@ -107,8 +107,15 @@ pub fn access(a: debug.Access) void {
         else => {},
     };
     const cpu: trace.Cpu = if (a.by == .z80) .z80 else .m68k;
-    const hit: Hit = .{ .i = 0, .pc = if (cpu == .z80) debug.pc.z80 else debug.pc.m68k & 0xffffff, .access = a };
-    if (check(a.space, if (a.write) 4 else 2, real(a.space, a.addr), a.size, hit)) _ = run.stopBy(cpu, .watchpoint);
+    const now = if (cpu == .z80) debug.pc.z80 else debug.pc.m68k & 0xffffff;
+    // video memory is written some slots after the instruction
+    const video = a.space == .vram or a.space == .cram or a.space == .vsram;
+    const hit: Hit = .{ .i = 0, .pc = if (video) debug.events.writer() orelse now else now, .access = a };
+    const kind: u8 = if (a.write) 4 else 2;
+    var stops = check(a.space, kind, real(a.space, a.addr), a.size, hit);
+    // the 68000 reaches the ram of the z80 at $A00000, a word only moves its first byte
+    if (a.space == .m68k and a.addr >> 14 == 0xa00000 >> 14) stops = check(.z80, kind, a.addr & 0x1fff, 1, hit) or stops;
+    if (stops) _ = run.stopBy(cpu, .watchpoint);
 }
 
 fn check(space: debug.Space, kind: u8, addr: u32, size: u32, hit: Hit) bool {

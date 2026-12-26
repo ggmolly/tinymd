@@ -88,6 +88,12 @@ pub fn queued() void {
     };
 }
 
+// the instruction that wrote the word the vdp takes out of its fifo
+pub fn writer() ?u32 {
+    const v = &debug.md.vdp;
+    return if (v.fifo_n != 0) writers[v.fifo_r].pc else null;
+}
+
 pub fn add(kind: debug.Event, addr: u32, value: u32) void {
     const v = &debug.md.vdp;
     if (kind == .dma_end) {

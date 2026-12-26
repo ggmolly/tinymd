@@ -274,6 +274,33 @@ test "a write watch sees a word that covers its odd byte, and nothing sees opcod
     try expectEqual(0, breaks.list[0].hits);
 }
 
+test "watches name the instruction, not what runs when the write arrives" {
+    testStart(&.{
+        .{ 0, &.{ 0x00ff, 0xff00, 0, 0x200 } },
+        .{ 0x200, &.{ 0x33fc, 0x8104, 0x00c0, 4 } }, // move.w #$8104,$c00004
+        .{ 0x208, &.{ 0x23fc, 0xc002, 0, 0x00c0, 4 } }, // move.l #$c0020000,$c00004
+        .{ 0x212, &.{ 0x33fc, 0x0eee, 0x00c0, 0 } }, // move.w #$eee,$c00000
+        .{ 0x21a, &.{ 0x13fc, 0x003e, 0x00a0, 2, 0x60fe } }, // move.b #$3e,$a00002, bra *
+    });
+    _ = breaks.add(.{ .space = .cram, .lo = 2, .hi = 3, .kind = 4 });
+    _ = breaks.add(.{ .space = .z80, .lo = 2, .hi = 2, .kind = 4 });
+    try expectEqual(Reason.watchpoint, try testRun());
+    try expectEqual(0x21a, breaks.last.pc);
+    // the vdp runs later than the 68000
+    try expectEqual(Reason.watchpoint, try testRun());
+    try expectEqual(0x212, breaks.last.pc);
+}
+
+test "a stack that starts at 0" {
+    testStart(&.{
+        .{ 0, &.{ 0, 0, 0, 0x200 } },
+        .{ 0x200, &.{ 0x6100, 0x000e, 0x7001, 0x60fe } }, // bsr $210, moveq, bra *
+        .{ 0x210, &.{ 0x7002, 0x4e75 } }, // moveq, rts
+    });
+    try expectEqual(0x204, try testStep(.m68k, .over, 0));
+    try expectEqual(1, trace.tracks[0].n);
+}
+
 test "stops change nothing for the console" {
     testStart(&test_program);
     for (0..3) |_| test_md.runFrame();
