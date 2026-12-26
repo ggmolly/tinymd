@@ -35,6 +35,8 @@ typedef struct {
     bool rom, paused;
     SDL_Texture *tex;
     float w, h, lines; // picture size in texels, and its height on screen
+    SDL_FRect picture; // where it is in the window
+    bool aimed; // the pointer is on the game and not on something above it
     char notice[128]; // short message over the picture
     Uint64 notice_end; // in SDL_GetTicks time
 } Shell;

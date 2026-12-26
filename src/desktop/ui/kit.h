@@ -28,10 +28,13 @@ void open_panel(int panel);
 void show_code(int space, Uint32 addr);
 void show_memory(int space, Uint32 addr);
 
-// true while the controls dialog waits for a key
+// true when the controls keep the event for themselves
 bool controls_event(const SDL_Event *e);
+// true while the controls dialog waits for a key or the game has the keyboard
 bool controls_waiting();
 void controls_stop();
+// draws the pads over the picture, and gives the mouse to a game that uses it
+void controls_overlay();
 
 // bodies of the dialogs
 void controls(), play_settings(), sound_settings(), states();

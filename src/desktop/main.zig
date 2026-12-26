@@ -50,8 +50,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     const layout = try app.printZ(&layout_path, "{s}layout.ini", .{std.mem.span(pref)});
     c.SDL_free(pref);
     cfg.volume = 8;
-    cfg.controls = input.defaults;
     cfg.log = log.defaults;
+    input.defaults();
     cfg.play = play.defaults;
     cfg.sound = sound.defaults;
     settings.load(cfg_path[0..1023 :0], cfg);

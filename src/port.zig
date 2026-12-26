@@ -18,7 +18,7 @@ pub const Buttons = packed struct(u12) {
 };
 
 // four_way takes both ports, the player should plug it in the two of them
-pub const Device = enum(u8) { none, pad3, pad6, team_player, four_way, mouse, menacer, justifier, activator, xe1ap, keyboard, piano };
+pub const Device = enum(u8) { none, pad3, pad6, team_player, four_way, mouse, menacer, justifier, activator, xe1ap, keyboard, piano, xband };
 
 pub const Key = extern struct { code: u8 = 0, down: bool = false }; // usb hid usage code
 pub const Note = extern struct { note: u8 = 0, velocity: u8 = 0 }; // midi, velocity 0 releases

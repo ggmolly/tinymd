@@ -265,8 +265,11 @@ static void game() {
         // a room smaller than the picture can't hold a whole scale
         const float k = ImFloor(ImMin(room.x / shell.w, room.y / shell.lines));
         if (!cfg.fit && k >= 1) size = ImVec2(shell.w * k, shell.lines * k);
-        ImGui::SetCursorScreenPos(ImFloor(p + (room - size) * .5f));
+        const ImVec2 at = ImFloor(p + (room - size) * .5f);
+        ImGui::SetCursorScreenPos(at);
         pixels(shell.tex, size, ImVec2(shell.w / 512, shell.h / 1024));
+        shell.picture = { at.x, at.y, size.x, size.y };
+        controls_overlay();
     } else {
         const char *text = "Drop a ROM here";
         ImGui::PushFont(nullptr, 24);
@@ -282,7 +285,7 @@ static void game() {
 }
 
 static void show_dialog() {
-    static const struct { const char *name; float width; void (*body)(); } list[] = { {}, { "Settings", 24, settings }, { "Controls", 28, controls }, { "Save states", 40, states } };
+    static const struct { const char *name; float width; void (*body)(); } list[] = { {}, { "Settings", 24, settings }, { "Controls", 36, controls }, { "Save states", 40, states } };
     static Dialog shown;
     if (shown != dialog) {
         // imgui already closed it when the cross was clicked
@@ -310,7 +313,7 @@ static void show_dialog() {
 void ui_frame() {
     // arrows and gamepads belong to the game until a menu or a dialog opens
     ImGuiIO &io = ImGui::GetIO();
-    io.ConfigFlags = ImGuiConfigFlags_DockingEnable | (dialog != closed || dropdown() ? ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad : 0);
+    io.ConfigFlags = ImGuiConfigFlags_DockingEnable | ((dialog != closed || dropdown()) && !controls_waiting() ? ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad : 0);
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();

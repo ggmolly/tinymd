@@ -99,7 +99,7 @@ test "every kind of field survives a round trip" {
     a.volume = 7;
     a.fullscreen = true;
     a.panels = 0x80000001;
-    a.controls.keys = @splat(200);
+    a.controls.players[1].keys = @splat(200);
     @memcpy(a.recent[1].s[0..9], "/a b/c.md");
     var buf: [1 << 15]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);
