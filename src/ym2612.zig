@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later AND GPL-2.0-or-later
-// port of Nuked-OPN2 1.0.12 (c) 2017-2022 Alexey Khokholov (Nuke.YKT), ym2612 discrete mode
+// port of Nuked-OPN2 1.0.12 (c) 2017-2022 Alexey Khokholov (Nuke.YKT), ym2612 discrete and ym3438 modes
 // stage timing from the gate level core of Nuked-MD (c) 2022-2023 nukeykt, test-ym runs both in lockstep
 const std = @import("std");
+const debug = @import("debug.zig");
+
+pub const Config = struct {
+    ym3438: bool = false, // the later chip: a clean dac, and a status that every port reads
+    mute: u7 = 0, // channels 1 to 6 then the dac
+};
+pub const dac = 6;
 
 const logsin = rom(true);
 const exprom = rom(false);
@@ -9,6 +16,8 @@ const fn_note = [16]u8{ 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 3, 3, 3, 3, 3, 3 };
 const am_shift = [4]u3{ 7, 3, 1, 0 };
 const detune_base = [8]u8{ 16, 17, 19, 20, 22, 24, 27, 29 };
 const lfo_cycles = [8]u8{ 108, 77, 71, 67, 62, 44, 8, 5 };
+// the channel on the output pins during each group of 4 clocks
+const out_channel = [6]u3{ 1, 5, 3, 0, 4, 2 };
 const lfo_sh1 = [8][8]u3{
     .{ 7, 7, 7, 7, 7, 7, 7, 7 }, .{ 7, 7, 7, 7, 7, 7, 7, 7 }, .{ 7, 7, 7, 7, 7, 7, 1, 1 }, .{ 7, 7, 7, 7, 1, 1, 1, 1 },
     .{ 7, 7, 7, 1, 1, 1, 1, 0 }, .{ 7, 7, 1, 1, 0, 0, 0, 0 }, .{ 7, 7, 1, 1, 0, 0, 0, 0 }, .{ 7, 7, 1, 1, 0, 0, 0, 0 },
@@ -220,9 +229,9 @@ pub const Ym2612 = struct {
 
     // status, or internal test data when bit 6 of reg 21 is set: ports 1-3 repeat the last port 0
     // read until it decays (nuked ym2612 mode, blastem ym_read_status)
-    pub fn read(y: *Ym2612, port: u2) u8 {
-        if (port == 0) {
-            y.status_time = 300000;
+    pub fn read(y: *Ym2612, port: u2, cfg: Config) u8 {
+        if (port == 0 or cfg.ym3438) {
+            y.status_time = if (cfg.ym3438) 40_000_000 else 300_000;
             y.status = if (bit(y.test21, 6) == 0) @as(u8, y.busy) << 7 | @as(u8, y.tb.flag) << 1 | y.ta.flag else y.testData();
         }
         return if (y.status_time != 0) y.status else 0;
@@ -235,7 +244,12 @@ pub const Ym2612 = struct {
         return @truncate(if (bit(y.test21, 7) == 1) t else t >> 8);
     }
 
-    pub fn clock(y: *Ym2612) [2]i16 {
+    // samples per turn of the lfo
+    pub fn lfoPeriod(y: *const Ym2612) u32 {
+        return (@as(u32, lfo_cycles[y.lfo_freq]) + 1) * 128;
+    }
+
+    pub fn clock(y: *Ym2612, cfg: Config) [2]i16 {
         const c = y.cycles;
         y.status_time -|= 1;
         y.lfo_inc = bit(y.test21, 1);
@@ -285,7 +299,7 @@ pub const Ym2612 = struct {
         _ = y.tb.step(8, c == 2, c == 2 and y.tb_subcnt == 16, test_inc);
         if (c == 2) y.tb_subcnt &= 15;
         y.keyOn();
-        const out = y.chOutput();
+        const out = y.chOutput(cfg);
         y.chGenerate();
         const mod = y.fmPrepare();
         y.fmGenerate();
@@ -451,7 +465,7 @@ pub const Ym2612 = struct {
         }
     }
 
-    fn chOutput(y: *Ym2612) [2]i16 {
+    fn chOutput(y: *Ym2612, cfg: Config) [2]i16 {
         const c = y.cycles;
         const test_dac = bit(y.test2c, 5) == 1;
         if (c & 3 == 0) {
@@ -462,14 +476,27 @@ pub const Ym2612 = struct {
             y.ch_lock_r = ch.pan_r;
         }
         if (test_dac) y.ch_lock = y.ch[y.channel].out;
-        var out: i16 = if ((c >> 2 == 1 and y.dacen == 1) or test_dac) @as(i9, @bitCast(y.dacdata)) else y.ch_lock;
+        const from_dac = (c >> 2 == 1 and y.dacen == 1) or test_dac;
+        var out: i16 = if (from_dac) @as(i9, @bitCast(y.dacdata)) else y.ch_lock;
+        const first = c & 3 == 0;
+        const scope = debug.on and debug.want.scope and first;
+        if (cfg.mute != 0 or scope) {
+            const ch: u3 = if (from_dac) dac else out_channel[c >> 2];
+            if (scope) debug.scope.channel(ch, out);
+            // a muted channel plays silence, its ladder offset stays so nothing pops
+            if (cfg.mute >> ch & 1 != 0) out = 0;
+        }
+        if (cfg.ym3438) return .{
+            if (y.ch_lock_l == 1 and (!first or test_dac)) out else 0,
+            if (y.ch_lock_r == 1 and (!first or test_dac)) out else 0,
+        };
         // ladder effect: muted slots output the sign, positive values get +1
         var sign = out >> 8;
         if (out >= 0) {
             out += 1;
             sign += 1;
         }
-        const en = c & 3 == 0 or test_dac;
+        const en = first or test_dac;
         return .{
             3 * (if (y.ch_lock_l == 1 and en) out else sign),
             3 * (if (y.ch_lock_r == 1 and en) out else sign),

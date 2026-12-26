@@ -32,7 +32,13 @@ pub const Psg = struct {
         } else p.tone[r] = (p.tone[r] & 15) | @as(u10, @as(u6, @truncate(v))) << 4;
     }
 
-    pub fn tick(p: *Psg) i16 {
+    // what tone 0 to 2 or the noise (3) plays now
+    pub fn level(p: *const Psg, comptime i: u2) i16 {
+        const on = if (i < 3) p.out[i] == 1 else p.lfsr & 1 == 1;
+        return if (on) volume[p.vol[i]] else 0;
+    }
+
+    pub fn tick(p: *Psg, mute: u4) i16 {
         const src: u2 = if (p.noise & 3 == 3) 2 else 3;
         const prev = p.out[src];
         for (&p.count, &p.out, 0..) |*c, *o, i| {
@@ -50,7 +56,7 @@ pub const Psg = struct {
             p.lfsr = (l >> 1 | @as(u16, fb) << 15) ^ 0x8000;
         }
         var sum: i16 = 0;
-        for (p.out[0..3], p.vol[0..3]) |o, v| sum += if (o == 1) volume[v] else 0;
-        return sum + if (p.lfsr & 1 == 1) volume[p.vol[3]] else 0;
+        inline for (0..4) |i| sum += if (mute >> i & 1 == 0) p.level(i) else 0;
+        return sum;
     }
 };

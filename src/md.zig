@@ -532,7 +532,7 @@ pub const Md = struct {
 
     fn ymRead(md: *Md, now: u64, a: u16) u8 {
         md.syncAudio(now);
-        return md.ym.read(@truncate(a));
+        return md.ym.read(@truncate(a), md.cfg.sound.ym);
     }
 
     fn ymWrite(md: *Md, now: u64, a: u16, v: u8) void {

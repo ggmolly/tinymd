@@ -1,6 +1,7 @@
 // lockstep test of src/ym2612.zig against the gate level core of Nuked-MD, plus speed and output range
 // usage: test-ym                fixed sweeps
 //        test-ym fuzz [seed]    random writes only
+// each part runs once as a ym2612 and once as a ym3438
 const std = @import("std");
 const core = @import("md");
 const c = @import("c");
@@ -9,13 +10,15 @@ const channels = [_]u8{ 0, 1, 2, 4, 5, 6 };
 
 const Rig = struct {
     ym: core.Ym2612 = .{},
+    cfg: @FieldType(core.mixer.Config, "ym") = .{},
     ref: c.fm_t = std.mem.zeroInit(c.fm_t, .{ .flags = c.fm_flags_ym2612 }),
     // the reference pins lead ours by one clock
     pins: [2]c_int = .{ 0, 0 },
     clocks: u64 = 0,
 
     fn phases(r: *Rig) void {
-        r.pins = .{ r.ref.out_l * 3, r.ref.out_r * 3 };
+        const gain: c_int = if (r.cfg.ym3438) 1 else 3;
+        r.pins = .{ r.ref.out_l * gain, r.ref.out_r * gain };
         c.FM_Clock2(&r.ref, 1, 0);
         c.FM_Clock2(&r.ref, 0, 1);
     }
@@ -29,7 +32,7 @@ const Rig = struct {
         r.ym.reset();
         for (0..hold) |_| {
             r.phases();
-            _ = r.ym.clock();
+            _ = r.ym.clock(r.cfg);
         }
         r.ref.input.ic = 0;
         r.ym.release();
@@ -52,7 +55,7 @@ const Rig = struct {
     fn run(r: *Rig, n: usize) !void {
         for (0..n) |_| {
             const cyc = r.ym.cycles;
-            const out = r.ym.clock();
+            const out = r.ym.clock(r.cfg);
             r.phases();
             r.clocks += 1;
             try r.expect("left pin", out[0], r.pins[0]);
@@ -65,7 +68,7 @@ const Rig = struct {
             const status = c.FM_ReadStatus(&r.ref);
             r.ref.input.cs = 0;
             r.ref.input.rd = 0;
-            try r.expect("status", r.ym.read(0), status);
+            try r.expect("status", r.ym.read(if (r.cfg.ym3438) @truncate(r.clocks) else 0, r.cfg), status);
         }
     }
 
@@ -109,15 +112,22 @@ fn chan(i: u16) u16 {
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const r = try init.gpa.create(Rig);
-    r.* = .{};
-    if (args.len > 1 and std.mem.eql(u8, args[1], "fuzz"))
-        return fuzz(r, if (args.len > 2) try std.fmt.parseInt(u64, args[2], 0) else 0x2612);
-    try registers(r);
-    try ssgEg(r);
-    try timers(r);
-    try resets(r);
-    try testRegisters(r);
-    std.debug.print("ym2612: {d} clocks identical to the gate level core\n", .{r.clocks});
+    for ([_]bool{ false, true }) |late| {
+        r.* = .{ .cfg = .{ .ym3438 = late } };
+        if (late) r.ref.flags = 0;
+        std.debug.print("{s}: ", .{if (late) "ym3438" else "ym2612"});
+        if (args.len > 1 and std.mem.eql(u8, args[1], "fuzz")) {
+            try fuzz(r, if (args.len > 2) try std.fmt.parseInt(u64, args[2], 0) else 0x2612);
+            continue;
+        }
+        try registers(r);
+        try ssgEg(r);
+        try timers(r);
+        try resets(r);
+        try testRegisters(r);
+        std.debug.print("{d} clocks identical to the gate level core\n", .{r.clocks});
+    }
+    if (args.len > 1) return;
     ranges();
     speed(init.io);
 }
@@ -223,7 +233,7 @@ fn fuzz(r: *Rig, seed: u64) !void {
             try r.run(1);
         }
     }
-    std.debug.print("ym2612 fuzz seed {d}: {d} clocks identical\n", .{ seed, r.clocks });
+    std.debug.print("fuzz seed {d}, {d} clocks identical\n", .{ seed, r.clocks });
 }
 
 // mostly meaningful registers, sometimes test registers or anything
@@ -265,7 +275,7 @@ fn ranges() void {
     var hi: i32 = 0;
     for (0..200_000) |_| {
         var sum: i32 = 0;
-        for (0..24) |_| sum += ym.clock()[0];
+        for (0..24) |_| sum += ym.clock(.{})[0];
         lo = @min(lo, sum);
         hi = @max(hi, sum);
     }
@@ -276,7 +286,7 @@ fn ranges() void {
     lo = 0;
     hi = 0;
     for (0..100_000) |_| {
-        const s = psg.tick();
+        const s = psg.tick(0);
         lo = @min(lo, s);
         hi = @max(hi, s);
     }
@@ -287,7 +297,7 @@ fn set(ym: *core.Ym2612, reg: u16, v: u8) void {
     const bank: u2 = @intCast(reg >> 8 << 1);
     for ([2]u2{ bank, bank | 1 }, [2]u8{ @truncate(reg), v }) |port, x| {
         ym.write(port, x);
-        for (0..32) |_| _ = ym.clock();
+        for (0..32) |_| _ = ym.clock(.{});
     }
 }
 
@@ -298,7 +308,7 @@ fn speed(io: std.Io) void {
     const n = 50_000_000;
     var acc: i32 = 0;
     const t = std.Io.Timestamp.now(io, .awake);
-    for (0..n) |_| acc +%= ym.clock()[0];
+    for (0..n) |_| acc +%= ym.clock(.{})[0];
     const ns = t.untilNow(io, .awake).toNanoseconds();
     std.debug.print("speed: {d} Mclk/s ({d})\n", .{ @divTrunc(n * 1000, ns), acc });
 }
