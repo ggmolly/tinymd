@@ -8,11 +8,11 @@
 
 ## Features
 
-- **Small**: about 80 KB on Linux with the system's SDL3, 1.3 MB on Windows with SDL3 built in, 53 KB of WebAssembly.
+- **Small**: about 1.5 MB on Linux with the system's SDL3, 2.7 MB on Windows with SDL3 built in, 58 KB of WebAssembly.
 - **Accurate**: passes public CPU test suites, a gate level YM2612 comparison and its own test ROMs (see [Accuracy](#accuracy)).
 - **Japanese, American and European consoles**, picked from the ROM's header or by hand.
 - **Saves**: battery saves and one save state per game, next to the ROM on desktop and in IndexedDB on the web.
-- **Two players** with 3 or 6-button controllers, on gamepads or the keyboard for player 1.
+- **Two players** in the browser with 3 or 6-button controllers; up to eight on the desktop with multitaps, the mouse, light guns and other devices, on gamepads or the keyboard.
 
 ## Usage
 
@@ -94,7 +94,8 @@ zig build headless -- zig-out/tinymd-render.bin scenes test/rom/render.ref
 
 - `src/md.zig`: the console, its buses, cartridge and controllers.
 - `src/m68k.zig`, `src/z80.zig`, `src/vdp.zig`, `src/ym2612.zig`, `src/psg.zig`: one chip each.
-- `src/main.zig`: the desktop player. `src/web.zig` and `web/index.html`: the web player.
+- `src/desktop/`: the desktop player, its interface in `ui/`. `src/debug/`: what its Debug menu shows.
+- `src/web.zig` and `web/index.html`: the web player.
 - `test/`: the test runners and the test ROMs.
 
 ## Credits
@@ -131,7 +132,8 @@ Others gave the measurements and tests it relies on:
 - **[SingleStepTests](https://github.com/SingleStepTests)** and **Frank D. Cringle**'s ZEXALL, for the CPU tests.
 
 The desktop player uses [SDL3](https://www.libsdl.org/), built for Windows and macOS with
-[Carl Åstholm's package](https://github.com/castholm/SDL).
+[Carl Åstholm's package](https://github.com/castholm/SDL), [Dear ImGui](https://github.com/ocornut/imgui) (Omar Cornut, MIT)
+and the fonts [Rubik](https://github.com/googlefonts/rubik) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (OFL-1.1).
 
 ## License
 
