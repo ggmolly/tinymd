@@ -415,6 +415,21 @@ pub const Vdp = struct {
         v.satByte(a, b);
     }
 
+    // a byte of vram, cram or vsram changed by the debugger
+    pub fn poke(v: *Vdp, space: debug.Space, a: u16, b: u8) void {
+        if (space == .vram) {
+            v.vram[a] = b;
+            // in 128k mode the cache follows addresses from before the remap
+            if (v.regs[1] & 0x84 != 0x84) v.satByte(a, b);
+            return;
+        }
+        const i = a >> 1;
+        const w = if (space == .cram) &v.cram[i] else &v.vsram[i];
+        const mask: u16 = if (space == .cram) 0xeee else 0x7ff;
+        w.* = mask & if (a & 1 == 0) @as(u16, b) << 8 | (w.* & 0xff) else (w.* & 0xff00) | b;
+        if (space == .cram) v.updateColor(@intCast(i));
+    }
+
     fn satByte(v: *Vdp, a: u17, b: u8) void {
         const off = a -% v.satBase();
         if (a & 4 == 0 and off < 640) v.sat[(off & 3) | (off >> 1 & 0x1fc)] = b;

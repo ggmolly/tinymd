@@ -34,6 +34,8 @@ pub const Alert = enum(u8) { unmapped_read, unmapped_write, rom_write, z80_bus, 
 pub var md: *Md = undefined;
 // what is hooked right now: clear it around frames the player never sees (run-ahead, rewind)
 pub var want: Want = .{};
+// the instruction each cpu is running, known while its hook is on
+pub var pc: struct { m68k: u32 = 0, z80: u16 = 0 } = .{};
 // layers left out of the picture: 1 plane a, 2 plane b, 4 window, 8 sprites
 pub var hide: u8 = 0;
 
@@ -50,6 +52,7 @@ pub inline fn exec() bool {
 
 fn execSlow() bool {
     @branchHint(.unlikely);
+    pc.m68k = md.cpu.pc -% 4;
     trace.exec();
     return run.exec();
 }
@@ -66,6 +69,7 @@ pub inline fn execZ80() bool {
 
 fn execZ80Slow() bool {
     @branchHint(.unlikely);
+    pc.z80 = md.sub.cpu.pc;
     trace.execZ80();
     return run.execZ80();
 }

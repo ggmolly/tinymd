@@ -24,6 +24,7 @@ typedef struct {
     bool borders, fit, fullscreen;
     Uint32 panels; // open debug panels, one bit each
     Controls controls;
+    Memory memory;
     Play play;
     Sound sound;
     Text recent[RECENT];

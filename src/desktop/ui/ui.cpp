@@ -82,7 +82,12 @@ bool ui_event(const SDL_Event *e) {
 // a menu or a list is open, on top of the dialog if there is one
 static bool dropdown() { return GImGui->OpenPopupStack.Size > (dialog != closed); }
 
-bool ui_wants_keys() { return controls_waiting() || dropdown() || ImGui::GetIO().WantTextInput; }
+bool ui_wants_keys() {
+    // the enter that ends a text box must not press start too
+    static bool typing;
+    typing = ImGui::GetIO().WantTextInput || (typing && ImGui::IsKeyDown(ImGuiKey_Enter));
+    return controls_waiting() || dropdown() || typing;
+}
 
 bool ui_dialog() { return dialog != closed; }
 
@@ -172,9 +177,12 @@ static void toggle(int i) {
     changed();
 }
 
+// a panel opened for the first time has no window yet, so it takes the focus when drawn
+static int focus = -1;
+
 void open_panel(int i) {
     if (!(cfg.panels >> i & 1)) toggle(i);
-    ImGui::SetWindowFocus(panels[i].name);
+    focus = i;
 }
 
 static void recent() {
@@ -312,6 +320,10 @@ void ui_frame() {
     for (int i = 0; i < PANELS; i++) if (cfg.panels >> i & 1) {
         bool open = true;
         ImGui::SetNextWindowSize(ImVec2(em(20), em(24)), ImGuiCond_FirstUseEver);
+        if (focus == i) {
+            ImGui::SetNextWindowFocus();
+            focus = -1;
+        }
         if (ImGui::Begin(panels[i].name, &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoFocusOnAppearing)) panels[i].body();
         ImGui::End();
         if (!open) toggle(i);
