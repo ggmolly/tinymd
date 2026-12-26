@@ -610,9 +610,10 @@ static void line_map(const Events &ev, Uint32 shown, int k, ImVec2 size) {
     }
     if (ImGui::IsItemHovered()) {
         const ImVec2 m = ImGui::GetMousePos() - p;
-        const int line = ImClamp((int)(m.y / ky), 0, ev.lines - 1), x = (int)(m.x / kx);
+        const int under = ImClamp((int)(m.y / ky), 0, ev.lines - 1), x = (int)(m.x / kx);
+        const Record *e = m.x < w ? events_find(shown, under, x, 3 / ky, (int)(5 / kx)) : nullptr;
+        const int line = e ? e->line : under;
         const LineLoad &l = ev.load[line];
-        const Record *e = m.x < w ? events_find(shown, line, x, (int)(5 / kx)) : nullptr;
         ImGui::BeginTooltip();
         ImGui::Text("Line %d", (line + ev.active) % ev.lines);
         if (e) { ImGui::SameLine(); hex("slot $%02X", e->slot); }

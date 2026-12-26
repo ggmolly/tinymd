@@ -69,5 +69,5 @@ Image sprites_draw(void); // 10 columns of 32x64
 // asks for the events of the next frames, and picks the frame the other functions read
 Events events_read(void);
 Image events_draw(const Uint32 *colors, Uint32 kinds, int w, int bars);
-const Record *events_find(Uint32 kinds, int line, int at, int reach);
+const Record *events_find(Uint32 kinds, int line, int at, int rows, int reach); // at most `rows` lines and `reach` mclk away
 const Dma *events_dma(int i);

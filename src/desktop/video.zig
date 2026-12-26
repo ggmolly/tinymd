@@ -370,13 +370,14 @@ fn span(px: []u32, stride: usize, w: usize, from: u32, to: u32, color: u32) void
 }
 
 // the event closest to a place of the map, single events before runs of writes
-export fn events_find(kinds: u32, line: c_int, at: c_int, reach: c_int) ?*const c.Record {
+export fn events_find(kinds: u32, line: c_int, at: c_int, rows: c_int, reach: c_int) ?*const c.Record {
     var best: ?*const events.Record = null;
     var score: u32 = std.math.maxInt(u32);
     for (view.parts) |list| for (list) |*r| {
-        if (r.line != line or kinds >> @intCast(@backingInt(r.kind)) & 1 == 0) continue;
+        const off = @abs(@as(i32, r.line) - line);
+        if (off > rows or kinds >> @intCast(@backingInt(r.kind)) & 1 == 0) continue;
         const d = @abs(@as(i32, @intCast(r.time() % line_mclk)) + 8 - at);
-        const s = if (bulk(r.kind)) d + 10000 else d;
+        const s = off * line_mclk + if (bulk(r.kind)) d + line_mclk / 2 else d;
         if (d <= @as(u32, @intCast(reach)) and s <= score) {
             best = r;
             score = s;
