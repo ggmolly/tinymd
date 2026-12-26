@@ -61,6 +61,18 @@ pub fn build(b: *std.Build) void {
     run.addPassthruArgs();
     b.step("run", "Run the desktop player").dependOn(&run.step);
 
+    // mcp server for agents, only built on request: the core with its debugger hooks, no window and no sound
+    const mcp = b.addExecutable(.{ .name = "tinymd-mcp", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/mcp/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .single_threaded = true,
+        .strip = if (optimize == .small) true else null,
+        .unwind_tables = if (optimize == .small and target.result.os.tag != .windows) .none else null,
+        .imports = &.{.{ .name = "md", .module = core(b, target, optimize, true) }},
+    }) });
+    b.step("mcp", "Build the MCP server into zig-out/bin/tinymd-mcp").dependOn(&b.addInstallArtifact(mcp, .{}).step);
+
     // web player
     const wasm_target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
     const wasm = b.addExecutable(.{ .name = "tinymd", .root_module = b.createModule(.{
@@ -87,9 +99,10 @@ pub fn build(b: *std.Build) void {
     tool(b, "headless", "Run a ROM without a window: headless <rom> [frames] [out.ppm]", "test/headless.zig", core(b, target, .ReleaseFast, false));
 
     // unit tests written next to the code, the core has its debugger hooks on
-    const unit = b.step("test", "Run the unit tests of the core and the desktop player");
+    const unit = b.step("test", "Run the unit tests of the core, the desktop player and the MCP server");
     unit.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = core(b, target, optimize, true) })).step);
     unit.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = exe.root_module })).step);
+    unit.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mcp.root_module })).step);
 
     // ym2612 lockstep test against the gate level core of Nuked-MD
     const fm = b.addTranslateC(.{ .root_source_file = b.path("refs/emu/Nuked-MD/fm.h"), .target = target, .optimize = .ReleaseFast });
@@ -160,7 +173,7 @@ const sdl_trim: []const []const u8 = &.{
 // lean drops yuv, rle and palette blits; the rest keeps the software renderer and its fast blits
 const sdl_macros: []const []const u8 = &.{ "__RESHARPER__", "SDL_LEAN_AND_MEAN", "SDL_VIDEO_RENDER_SW", "SDL_HAVE_BLIT_A", "SDL_HAVE_BLIT_N", "SDL_HAVE_BLIT_AUTO" };
 
-// debug adds the hooks of src/debug.zig, only the desktop player needs them
+// debug adds the hooks of src/debug.zig, for the desktop player and the mcp server
 fn core(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, debug: bool) *std.Build.Module {
     const options = b.addOptions();
     options.addOption(bool, "debug", debug);

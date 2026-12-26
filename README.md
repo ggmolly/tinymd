@@ -51,6 +51,7 @@ Zig 0.17.1 and SDL3 come from `shell.nix` (with direnv, or `nix-shell`):
 zig build --release=small                             # zig-out/bin/tinymd
 zig build --release=small -Dtarget=x86_64-windows     # zig-out/bin/tinymd.exe
 zig build web                                         # zig-out/web
+zig build mcp --release=small                         # zig-out/bin/tinymd-mcp
 ```
 
 Cross-compiling to macOS also needs Apple's SDK: `-Dmacos_sdk=/path/to/MacOSX.sdk`.
@@ -63,6 +64,14 @@ wouldn't forgive, like a DMA that crosses a 128 KB border. Symbols reads the nam
 
 ```sh
 gdb-multiarch game.elf -ex "target remote 127.0.0.1:2345"
+```
+
+`tinymd-mcp` gives the same debugger to a coding agent, without a window: an [MCP](https://modelcontextprotocol.io/) server on
+stdio that runs a ROM until a condition, plays pad scripts, reads and patches memory, takes screenshots, profiles and traces.
+The same state and the same inputs always give the same cycles.
+
+```json
+{ "mcpServers": { "tinymd": { "command": "/path/to/tinymd-mcp" } } }
 ```
 
 ## Embedding
@@ -108,6 +117,7 @@ zig build headless -- zig-out/tinymd-render.bin scenes test/rom/render.ref
 - `src/m68k.zig`, `src/z80.zig`, `src/vdp.zig`, `src/ym2612.zig`, `src/psg.zig`: one chip each.
 - `src/desktop/`: the desktop player, its interface in `ui/`. `src/debug/`: what its Debug menu shows.
 - `src/web.zig` and `web/index.html`: the web player.
+- `src/mcp/`: the MCP server.
 - `test/`: the test runners and the test ROMs.
 
 ## Credits
