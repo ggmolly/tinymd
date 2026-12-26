@@ -121,6 +121,12 @@ fn audioSpec(rate: f64) c.SDL_AudioSpec {
 }
 
 fn load(path: [:0]const u8) void {
+    // the recent list outlives the folder the player was started from
+    var full: [1024]u8 = undefined;
+    if (!std.fs.path.isAbsolute(path)) if (c.SDL_GetCurrentDirectory()) |dir| {
+        defer c.SDL_free(dir);
+        return load(app.printZ(&full, "{s}{s}", .{ dir, path }) catch return);
+    };
     if (path.len >= @sizeOf(c.Text)) return;
     const data = rom.open(path) orelse return;
     // files of the old game are named after its path, so write them before changing it
