@@ -3,7 +3,8 @@
 const std = @import("std");
 pub const M68k = @import("m68k.zig").M68k;
 pub const Z80 = @import("z80.zig").Z80;
-pub const Vdp = @import("vdp.zig").Vdp;
+pub const vdp = @import("vdp.zig");
+pub const Vdp = vdp.Vdp;
 pub const Ym2612 = @import("ym2612.zig").Ym2612;
 pub const Psg = @import("psg.zig").Psg;
 pub const debug = @import("debug.zig");
@@ -12,7 +13,7 @@ pub const port = @import("port.zig");
 pub const smd = @import("smd.zig");
 const Eeprom = @import("eeprom.zig").Eeprom;
 
-pub const Screen = @import("vdp.zig").Screen;
+pub const Screen = vdp.Screen;
 pub const Buttons = port.Buttons;
 
 pub const Region = enum(u8) { auto, jp, us, eu };
@@ -550,7 +551,7 @@ pub const Md = struct {
 };
 
 test {
-    _ = .{ debug, smd, port, mixer, @import("eeprom.zig"), @import("vdp.zig") };
+    _ = .{ debug, smd, port, mixer, @import("eeprom.zig"), vdp };
 }
 
 test "a word written to battery ram reaches the bytes its chip is wired to" {

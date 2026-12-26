@@ -134,10 +134,10 @@ void choice(const char *name, bool *v, const char *off, const char *on) {
     ImGui::PopID();
 }
 
-void pixels(SDL_Texture *tex, ImVec2 size, ImVec2 uv) {
+void pixels(SDL_Texture *tex, ImVec2 size, ImVec2 uv, ImVec2 from) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     dl->AddCallback(ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest, nullptr);
-    ImGui::Image((ImTextureID)(intptr_t)tex, size, ImVec2(), uv);
+    ImGui::Image((ImTextureID)(intptr_t)tex, size, from, uv);
     dl->AddCallback(ImGui::GetPlatformIO().DrawCallback_SetSamplerLinear, nullptr);
 }
 

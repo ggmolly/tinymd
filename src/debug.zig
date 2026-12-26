@@ -27,7 +27,7 @@ pub const Want = packed struct(u8) {
 pub const Space = enum(u8) { m68k, z80, vram, cram, vsram, vdp_reg };
 pub const Source = enum(u8) { m68k, z80, dma, vdp };
 pub const Access = struct { space: Space, addr: u32, value: u32, size: u8, write: bool, by: Source };
-pub const Event = enum(u8) { reg, vram, cram, vsram, dma, fill, copy, read, status, hv, hint, vint, iack, ym, psg, busreq, z80_reset };
+pub const Event = enum(u8) { reg, vram, cram, vsram, dma, fill, copy, dma_end, read, status, hv, hint, vint, iack, ym, psg, busreq, z80_reset };
 pub const Alert = enum(u8) { unmapped_read, unmapped_write, rom_write, unset_ram, z80_bus, z80_bank, vdp_port, vdp_busy, dma_source, dma_wrap, exception };
 
 // the console being debugged, set by the host
@@ -93,6 +93,11 @@ fn accessSlow(a: Access) void {
 
 pub inline fn event(kind: Event, addr: u32, value: u32) void {
     if (on and want.events) events.add(kind, addr, value);
+}
+
+// a word enters the vdp fifo, it is written some slots later
+pub inline fn queued() void {
+    if (on and want.events) events.queued();
 }
 
 pub inline fn alert(kind: Alert, addr: u32) void {

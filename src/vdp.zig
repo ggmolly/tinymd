@@ -8,7 +8,7 @@ pub const max_h = 588;
 
 pub const Screen = struct { pixels: []const u32, stride: usize, width: usize, height: usize };
 
-const line_mclk = 3420;
+pub const line_mclk = 3420;
 const border_l = 13;
 // slots before the display enable bit reaches the fetches and the pixels (from Nuked-MD)
 const slot_delay = 2;
@@ -17,7 +17,7 @@ const z80_int_len = 2573;
 // h40 slot lengths during hsync (hcounter 230-246), pixels run at mclk/10 for part of them
 const hsync = [17]u8{ 19, 20, 20, 20, 18, 20, 20, 20, 18, 20, 20, 20, 18, 20, 20, 20, 19 };
 // measured by TmEE (spritesmind t=2188): normal, shadow, highlight
-const level = [3][8]u8{
+pub const level = [3][8]u8{
     .{ 0, 52, 87, 116, 144, 172, 206, 255 },
     .{ 0, 29, 52, 70, 87, 101, 116, 130 },
     .{ 130, 144, 158, 172, 187, 206, 228, 255 },
@@ -71,7 +71,7 @@ const ops = blk: {
 };
 
 // mclk offset of each hcounter value from hcounter 0
-const pos = blk: {
+pub const pos = blk: {
     @setEvalBranchQuota(10000);
     var t: [2][256]u16 = @splat(@splat(0));
     for (0..2) |m| {
@@ -244,7 +244,7 @@ pub const Vdp = struct {
         return .{ .pixels = v.fb[b[0] * il * max_w + border_l ..], .stride = max_w, .width = w, .height = a * il };
     }
 
-    fn h40(v: *const Vdp) bool {
+    pub fn h40(v: *const Vdp) bool {
         return v.regs[12] & 1 != 0;
     }
 
@@ -252,7 +252,7 @@ pub const Vdp = struct {
         return v.regs[12] & 2 != 0;
     }
 
-    fn dbl(v: *const Vdp) bool {
+    pub fn dbl(v: *const Vdp) bool {
         return v.regs[12] & 6 == 6;
     }
 
@@ -260,25 +260,25 @@ pub const Vdp = struct {
         return if (v.h40()) 16 else 20;
     }
 
-    fn activeLines(v: *const Vdp) u16 {
+    pub fn activeLines(v: *const Vdp) u16 {
         return if (v.regs[1] & 8 != 0) 240 else 224;
     }
 
-    fn border(v: *const Vdp) [2]u16 {
+    pub fn border(v: *const Vdp) [2]u16 {
         if (v.regs[1] & 8 != 0) return if (v.pal) .{ 30, 24 } else .{ 1, 3 };
         return if (v.pal) .{ 38, 32 } else .{ 11, 8 };
     }
 
-    fn satBase(v: *const Vdp) u17 {
+    pub fn satBase(v: *const Vdp) u17 {
         const a = @as(u17, v.regs[5]) << 9 & @as(u17, if (v.regs[1] & 0x80 != 0) 0x1ffff else 0xffff);
         return if (v.h40()) a & 0x1fc00 else a;
     }
 
-    fn vw(v: *const Vdp, a: u16) u16 {
+    pub fn vw(v: *const Vdp, a: u16) u16 {
         return @as(u16, v.vram[a]) << 8 | v.vram[a +% 1];
     }
 
-    fn hv(v: *const Vdp, at: u64) u16 {
+    pub fn hv(v: *const Vdp, at: u64) u16 {
         var l = v.vcounter;
         if (v.interlace()) {
             l = if (v.dbl()) l << 1 else l & 0x1fe;
@@ -352,16 +352,21 @@ pub const Vdp = struct {
         return if (h >= 249 or h == 0) 0 else (h + 7) / 8 * 2;
     }
 
+    // the vertical counter skips from the first value to the second
+    // ntsc v30 never jumps: a 512 line frame that rolls on a tv (nemesis hv-counter-progression)
+    pub fn jump(v: *const Vdp) [2]u16 {
+        return if (v.regs[1] & 8 != 0)
+            (if (v.pal) .{ 0x10b, 0x1d2 } else .{ 0x200, 0 })
+        else
+            (if (v.pal) .{ 0x103, 0x1ca } else .{ 0xeb, 0x1e5 });
+    }
+
     fn advanceLine(v: *Vdp) void {
         const was_inactive = v.state == .inactive;
         v.nspr = 0;
         v.link = 0;
         v.pop = 0;
-        // ntsc v30 never jumps: a 512 line frame that rolls on a tv (nemesis hv-counter-progression)
-        const j: [2]u16 = if (v.regs[1] & 8 != 0)
-            (if (v.pal) .{ 0x10b, 0x1d2 } else .{ 0x200, 0 })
-        else
-            (if (v.pal) .{ 0x103, 0x1ca } else .{ 0xeb, 0x1e5 });
+        const j = v.jump();
         v.vcounter += 1;
         v.vcounter = if (v.vcounter == j[0]) j[1] else v.vcounter & 0x1ff;
         v.win_h = v.regs[17];
@@ -468,6 +473,7 @@ pub const Vdp = struct {
         if (len == 0) {
             v.dma = false;
             v.cd &= 0xf;
+            debug.event(.dma_end, 0, 0);
         }
     }
 
@@ -483,6 +489,7 @@ pub const Vdp = struct {
             .value = bus.dmaRead(v.dmaAddress()),
             .cd = v.cd,
         };
+        debug.queued();
         v.fifo_n += 1;
         v.advanceDma();
     }
@@ -511,6 +518,7 @@ pub const Vdp = struct {
                     const m: u16 = @truncate((a & 0x3fc) | (a >> 1 & 0xfc01) | (a >> 9 & 2));
                     v.vram[m ^ 1] = @truncate(e.value);
                     debug.access(.vram, m ^ 1, e.value & 0xff, 1, true, by);
+                    debug.event(.vram, m ^ 1, e.value & 0xff);
                     // the sprite cache still sees the full word at the address before the remap
                     v.satByte(a, @truncate(e.value >> 8));
                     v.satByte(a ^ 1, @truncate(e.value));
@@ -592,6 +600,7 @@ pub const Vdp = struct {
             .value = value,
             .cd = v.cd,
         };
+        debug.queued();
         v.fifo_n += 1;
         v.address +%= v.regs[15];
     }
@@ -658,8 +667,17 @@ pub const Vdp = struct {
     }
 
     fn status(v: *Vdp, bus: anytype) u16 {
-        debug.event(.status, 0, 0);
-        var s: u16 = bus.open_bus & 0xfc00;
+        const s = bus.open_bus & 0xfc00 | v.flags();
+        debug.event(.status, 0, s);
+        v.pending = false;
+        v.ovf = false;
+        v.collide = false;
+        return s;
+    }
+
+    // the status register without the side effects of a read
+    pub fn flags(v: *const Vdp) u16 {
+        var s: u16 = 0;
         if (v.fifo_n == 0) s |= 0x200;
         if (v.fifo_n == 4) s |= 0x100;
         if (v.vint) s |= 0x80;
@@ -671,9 +689,6 @@ pub const Vdp = struct {
         if (if (v.h40()) v.hslot > 0xb2 or v.hslot < 6 else v.hslot > 0x92 or v.hslot < 5) s |= 4;
         if (v.cd & 0x20 != 0) s |= 2;
         if (v.pal) s |= 1;
-        v.pending = false;
-        v.ovf = false;
-        v.collide = false;
         return s;
     }
 
@@ -722,8 +737,8 @@ pub const Vdp = struct {
                 const lo = ((line >> sh) * @as(u16, if (wide) 128 else 64)) & 0xfff;
                 var mask: u16 = if (wide) 0x7f else 0x3f;
                 if (d) mask = mask << 1 | 1;
-                v.col1 = v.vw(base +% lo +% ((col -% 2) * 2 & mask));
-                v.col2 = v.vw(base +% lo +% ((col -% 1) * 2 & mask));
+                v.col1 = v.vw(base +% lo +% ((col -% 2) *% 2 & mask));
+                v.col2 = v.vw(base +% lo +% ((col -% 1) *% 2 & mask));
                 v.voff = line & vmask;
                 v.window = true;
                 return;

@@ -21,7 +21,7 @@ void choice(const char *name, bool *v, const char *off, const char *on);
 // one number in the code font
 void hex(const char *fmt, Uint32 v);
 // a texture drawn with hard pixel edges
-void pixels(SDL_Texture *tex, ImVec2 size, ImVec2 uv = ImVec2(1, 1));
+void pixels(SDL_Texture *tex, ImVec2 size, ImVec2 uv = ImVec2(1, 1), ImVec2 from = ImVec2());
 
 void open_panel(int panel);
 // opens the disassembly or the memory editor on an address
